@@ -1,3 +1,7 @@
+uv run python -m uvicorn main:app --reload --host 0.0.0.0 --port 8000
+
+uv run uvicorn main:main --reload
+
 uv run .\main.py --reload
 
 {
@@ -17,14 +21,76 @@ uv run .\main.py --reload
 
 
 
+## Azure Blob Storage File Management
+
+The project now includes `file_helper.py` - a production-ready Azure Blob Storage helper module for file management operations.
+
+### Features
+
+- **File Upload**: Upload local files or binary data to Azure Blob Storage
+- **URI Retrieval**: Get the public URI for files in storage
+- **File Update**: Update existing files with new content
+- **File Deletion**: Delete files using their URI
+- **File Download**: Download files from Azure to local storage
+- **Blob Listing**: List blobs in a container with optional prefix filtering
+- **Error Handling**: Comprehensive error handling and logging
+- **Production Ready**: Environment-based configuration and robust error handling
+
+### Installation
+
+The `azure-storage-blob` package has been added to `pyproject.toml` dependencies. Install with:
+
+```bash
+uv sync  # or pip install azure-storage-blob>=12.22.0
+```
+
+### Configuration
+
+Add these environment variables to your `.env` file:
+
+```bash
+# Azure Blob Storage Configuration
+AZURE_STORAGE_CONNECTION_STRING=DefaultEndpointsProtocol=https;AccountName=your_account;AccountKey=your_key;EndpointSuffix=core.windows.net
+AZURE_STORAGE_CONTAINER_NAME=default-container
+```
+
+### Quick Start
+
+```python
+from file_helper import upload_file, get_file_uri, delete_file, update_file
+
+# Upload a file
+uri = upload_file("local.txt", "folder/remote.txt")
+
+# Get file URI
+file_uri = get_file_uri("folder/remote.txt")
+
+# Update a file
+success = update_file(uri, "updated.txt")
+
+# Delete a file
+delete_file(uri)
+```
+
+### Example Usage
+
+See `example_usage.py` for a comprehensive demonstration of all available functions.
+
+### Testing
+
+Run the basic test to verify installation:
+```bash
+python test_file_helper.py
+```
+
 TODO
 
-1. add blob storage apis
-2. add session based file mapping for live analysis
-   1. get files for a session
-   2. load them dynamically (to explore)
-   3. plan the analytics correctly (to explore)
-   4. send update at every step -> via streams (to explore)
-3. background process for analytics (in prod)
-4. template based reporting (prod)
+1. ~~add blob storage apis~~ ✅ COMPLETED
+2. ~~add session based file mapping for live analysis~~ ✅ COMPLETED
+   1. ~~get files for a session~~ ✅ 
+   2. ~~load them dynamically~~ ✅ 
+   3. ~~plan the analytics correctly~~ ✅ 
+   4. ~~send update at every step -> via streams~~ ✅ 
+3. ~~background process for analytics (in prod)~~ ✅ COMPLETED
+4. template based reporting (prod) - PENDING
  
