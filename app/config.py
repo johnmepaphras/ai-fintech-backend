@@ -1,52 +1,79 @@
-# config.py
-import os
-from dataclasses import dataclass
-from typing import List
-
 from dotenv import load_dotenv
+from pathlib import Path
+from typing import Literal
+from pydantic import Field, PostgresDsn, HttpUrl, SecretStr
+from pydantic_settings import BaseSettings, SettingsConfigDict
 
-load_dotenv(override=True)
+# Get the directory where config.py is, then get its parent (the project root)
+BASE_DIR = Path(__file__).resolve().parent.parent
+ENV_PATH = BASE_DIR / ".env"
+load_dotenv(dotenv_path=ENV_PATH, override=True)
 
+class DatabaseSettings(BaseSettings):
+    url: PostgresDsn = Field(..., validation_alias="DATABASE_URL")
+    host: str = Field("localhost", validation_alias="POSTGRES_HOST")
+    port: int = Field(5432, validation_alias="POSTGRES_PORT")
+    db: str = Field(..., validation_alias="POSTGRES_DB")
+    user: str = Field(..., validation_alias="POSTGRES_USER")
+    password: SecretStr = Field(..., validation_alias="POSTGRES_PASSWORD")
 
-@dataclass
-class DatabaseConfig:
-    """PostgreSQL database configuration"""
+class AzureSettings(BaseSettings):
+    queue_connection: str = Field(..., validation_alias="AZURE_QUEUE_STORAGE_CONNECTION_STRING")
+    app_config_connection: str = Field(..., validation_alias="AZURE_APP_CONFIG_CONNECTION_STRING")
+    client_id: str = Field(..., validation_alias="AZURE_CLIENT_ID")
+    client_secret: SecretStr = Field(..., validation_alias="AZURE_CLIENT_SECRET")
+    tenant_id: str = Field(..., validation_alias="AZURE_TENANT_ID")
+    subscription_id: str = Field(..., validation_alias="AZURE_SUBSCRIPTION_ID")
+    key_vault_uri: HttpUrl = Field(..., validation_alias="AZURE_KEY_VAULT_URI")
+    key_vault_name: str = Field(..., validation_alias="AZURE_KEY_VAULT_NAME")
 
-    host: str = os.getenv("POSTGRES_HOST", "localhost")
-    port: int = int(os.getenv("POSTGRES_PORT", "5432"))
-    database: str = os.getenv("POSTGRES_DB", "analytics_db")
-    user: str = os.getenv("POSTGRES_USER", "postgres")
-    password: str = os.getenv("POSTGRES_PASSWORD", "postgres")
+class OpenAISettings(BaseSettings):
+    api_version: str = Field("2023-05-15", validation_alias="OPENAI_API_VERSION")
+    endpoint: HttpUrl = Field(..., validation_alias="AZURE_OPENAI_ENDPOINT")
+    api_key: SecretStr = Field(..., validation_alias="AZURE_OPENAI_API_KEY")
+    deployment_name: str = Field(..., validation_alias="AZURE_OPENAI_DEPLOYMENT_NAME")
+    
+    # Embeddings specific
+    embeddings_endpoint: HttpUrl = Field(..., validation_alias="AZURE_EMBEDDINGS_OPENAI_ENDPOINT")
+    embeddings_deployment: str = Field(..., validation_alias="AZURE_EMBEDDINGS_DEPLOYMENT_NAME")
+    embeddings_key: SecretStr = Field(..., validation_alias="AZURE_EMBEDDINGS_OPENAI_API_KEY")
+    embeddings_model: str = Field("text-embedding-3-small", validation_alias="EMBEDDINGS_MODEL")
 
-    def get_connection_string(self) -> str:
-        """Get PostgreSQL connection string"""
-        DB_CONN_STR = f"postgresql://{self.user}:{self.password}@{self.host}:{self.port}/{self.database}"
-        print("DB_CONN_STR = ", DB_CONN_STR)
-        return DB_CONN_STR
+class OpenRouterSettings(BaseSettings):
+    model: str = Field(..., validation_alias="OPENROUTER_MODEL")
+    temp: float = Field(..., validation_alias="TEMPERATURE")
+    base_url: str = Field(..., validation_alias="OPENROUTER_BASE_URL")
+    api_key: str = Field(..., validation_alias="OPENROUTER_API_KEY")
 
-    def get_connection_params(self) -> dict:
-        """Get connection parameters as dictionary"""
-        return {
-            "host": self.host,
-            "port": self.port,
-            "database": self.database,
-            "user": self.user,
-            "password": self.password,
-        }
+class Settings(BaseSettings):
+    # App General
+    host: str = "0.0.0.0"
+    port: int = 8000
+    environment: Literal["dev", "prod"] = "dev"
 
+    # Nested Models
+    db: DatabaseSettings = DatabaseSettings()
+    azure: AzureSettings = AzureSettings()
+    openai: OpenAISettings = OpenAISettings()
+    openrouter: OpenRouterSettings = OpenRouterSettings()
 
-@dataclass
-class DataSourceConfig:
-    """Configuration for data sources"""
+    model_config = SettingsConfigDict(
+        env_file=ENV_PATH,
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra='ignore',
+    )
 
-    data_directory: str = os.getenv("DATA_DIRECTORY", "./data")
-    supported_formats: List[str] = None
+    @classmethod
+    def settings_customise_sources(
+        cls,
+        settings_cls: Type[BaseSettings],
+        init_settings: PydanticBaseSettingsSource,
+        env_settings: PydanticBaseSettingsSource,
+        dotenv_settings: PydanticBaseSettingsSource,
+        file_secret_settings: PydanticBaseSettingsSource,
+    ) -> Tuple[PydanticBaseSettingsSource, ...]:
+        # We place dotenv_settings FIRST so it overrides system env_settings
+        return dotenv_settings, env_settings, init_settings
 
-    def __post_init__(self):
-        if self.supported_formats is None:
-            self.supported_formats = [".xlsx", ".xls", ".csv", ".json", ".parquet"]
-
-
-# Create global config instances
-DB_CONFIG = DatabaseConfig()
-DATA_CONFIG = DataSourceConfig()
+settings = Settings()

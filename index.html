@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>AI Data Stream Test</title>
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
+    <script src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-50 p-8">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect } = React;
+        // Recharts is attached to the window object in UMD builds
+        const { 
+            BarChart, Bar, XAxis, YAxis, CartesianGrid, 
+            Tooltip, ResponsiveContainer, Legend 
+        } = window.Recharts;
+
+        function App() {
+            const [query, setQuery] = useState("Show me revenue by product");
+            const [status, setStatus] = useState("Ready");
+            const [data, setData] = useState([]);
+            const [loading, setLoading] = useState(false);
+
+            const startStream = () => {
+                setLoading(true);
+                setData([]);
+                setStatus("Initializing stream...");
+                
+                // Note: Ensure your FastAPI is running on port 8000
+                const eventSource = new EventSource(`http://localhost:8000/analyze?query=${encodeURIComponent(query)}`);
+
+                eventSource.onmessage = (event) => {
+                    const payload = JSON.parse(event.data);
+                    
+                    if (payload.type === 'status') {
+                        setStatus(payload.content);
+                        if (payload.content.includes("complete")) {
+                            eventSource.close();
+                            setLoading(false);
+                        }
+                    }
+                    if (payload.type === 'data') {
+                        setData(payload.content);
+                    }
+                    if (payload.type === 'error') {
+                        setStatus("Error: " + payload.content);
+                        setLoading(false);
+                        eventSource.close();
+                    }
+                };
+
+                eventSource.onerror = () => {
+                    setStatus("Connection lost. Check if FastAPI is running.");
+                    setLoading(false);
+                    eventSource.close();
+                };
+            };
+
+            return (
+                <div className="max-w-4xl mx-auto space-y-6">
+                    <header className="border-b pb-4">
+                        <h1 className="text-3xl font-bold text-gray-800">Audit AI Data Analyst</h1>
+                        <p className="text-gray-500">Streaming internal audit insights via Agno & FastAPI</p>
+                    </header>
+                    
+                    <div className="flex gap-2">
+                        <input 
+                            value={query} 
+                            onChange={(e) => setQuery(e.target.value)}
+                            className="flex-1 p-3 border rounded shadow-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                            placeholder="Ask about your data..."
+                        />
+                        <button 
+                            onClick={startStream}
+                            disabled={loading}
+                            className="bg-blue-600 text-white px-6 py-2 rounded font-medium hover:bg-blue-700 disabled:opacity-50 transition-colors"
+                        >
+                            {loading ? "Analyzing..." : "Run Analysis"}
+                        </button>
+                    </div>
+
+                    <div className="flex items-center gap-3 p-4 bg-white border rounded shadow-sm">
+                        <div className={`w-3 h-3 rounded-full ${loading ? 'bg-yellow-400 animate-pulse' : 'bg-green-500'}`}></div>
+                        <span className="text-sm font-mono text-gray-600"><strong>LOG:</strong> {status}</span>
+                    </div>
+
+                    {data && data.length > 0 ? (
+                        <div className="bg-white p-6 rounded-lg shadow-md border">
+                            <h2 className="text-lg font-semibold mb-6 text-gray-700">Data Visualization</h2>
+                            <div style={{ width: '100%', height: 400 }}>
+                                <ResponsiveContainer>
+                                    <BarChart data={data}>
+                                        <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                                        <XAxis dataKey={Object.keys(data[0])[0]} />
+                                        <YAxis />
+                                        <Tooltip cursor={{fill: '#f3f4f6'}} />
+                                        <Legend />
+                                        <Bar 
+                                            name="Metric Value" 
+                                            dataKey={Object.keys(data[0])[1]} 
+                                            fill="#3b82f6" 
+                                            radius={[4, 4, 0, 0]} 
+                                        />
+                                    </BarChart>
+                                </ResponsiveContainer>
+                            </div>
+                        </div>
+                    ) : (
+                        !loading && (
+                            <div className="h-64 flex items-center justify-center border-2 border-dashed rounded-lg text-gray-400">
+                                No data visualization available. Run a query to begin.
+                            </div>
+                        )
+                    )}
+                </div>
+            );
+        }
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
