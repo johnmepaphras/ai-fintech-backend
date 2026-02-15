@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Internal Audit AI System</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            padding: 20px;
+        }
+
+        .container {
+            background: white;
+            border-radius: 20px;
+            box-shadow: 0 20px 60px rgba(0, 0, 0, 0.3);
+            width: 100%;
+            max-width: 1200px;
+            height: 90vh;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 20px 30px;
+            border-bottom: 3px solid #5568d3;
+        }
+
+        .header h1 {
+            font-size: 24px;
+            margin-bottom: 5px;
+        }
+
+        .header p {
+            opacity: 0.9;
+            font-size: 14px;
+        }
+
+        .login-form {
+            padding: 40px;
+            max-width: 400px;
+            margin: auto;
+        }
+
+        .login-form h2 {
+            margin-bottom: 20px;
+            color: #333;
+        }
+
+        .form-group {
+            margin-bottom: 20px;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 5px;
+            color: #555;
+            font-weight: 500;
+        }
+
+        .form-group input {
+            width: 100%;
+            padding: 12px;
+            border: 2px solid #e1e8ed;
+            border-radius: 8px;
+            font-size: 14px;
+            transition: border-color 0.3s;
+        }
+
+        .form-group input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .btn {
+            width: 100%;
+            padding: 12px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+
+        .btn:hover {
+            transform: translateY(-2px);
+        }
+
+        .btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .main-content {
+            display: none;
+            flex: 1;
+            overflow: hidden;
+            flex-direction: column;
+        }
+
+        .progress-container {
+            background: #f7f9fc;
+            padding: 20px;
+            border-bottom: 1px solid #e1e8ed;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+
+        .progress-step {
+            background: white;
+            padding: 15px;
+            margin-bottom: 10px;
+            border-radius: 10px;
+            border-left: 4px solid #e1e8ed;
+            transition: all 0.3s;
+        }
+
+        .progress-step.in-progress {
+            border-left-color: #667eea;
+            box-shadow: 0 2px 8px rgba(102, 126, 234, 0.2);
+        }
+
+        .progress-step.completed {
+            border-left-color: #10b981;
+            background: #f0fdf4;
+        }
+
+        .progress-step.failed {
+            border-left-color: #ef4444;
+            background: #fef2f2;
+        }
+
+        .progress-step-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 5px;
+        }
+
+        .progress-step-title {
+            font-weight: 600;
+            color: #1f2937;
+        }
+
+        .progress-step-status {
+            font-size: 12px;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-weight: 500;
+        }
+
+        .status-pending { background: #f3f4f6; color: #6b7280; }
+        .status-in-progress { background: #dbeafe; color: #1e40af; }
+        .status-completed { background: #d1fae5; color: #065f46; }
+        .status-failed { background: #fee2e2; color: #991b1b; }
+
+        .progress-step-message {
+            font-size: 13px;
+            color: #6b7280;
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 4px;
+            background: #e1e8ed;
+            border-radius: 2px;
+            margin-top: 8px;
+            overflow: hidden;
+        }
+
+        .progress-bar-fill {
+            height: 100%;
+            background: linear-gradient(90deg, #667eea, #764ba2);
+            transition: width 0.3s ease;
+        }
+
+        .chat-container {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 20px;
+            background: #fafbfc;
+        }
+
+        .message {
+            margin-bottom: 20px;
+            animation: slideIn 0.3s ease;
+        }
+
+        @keyframes slideIn {
+            from {
+                opacity: 0;
+                transform: translateY(10px);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0);
+            }
+        }
+
+        .message-user {
+            text-align: right;
+        }
+
+        .message-bubble {
+            display: inline-block;
+            max-width: 70%;
+            padding: 15px 20px;
+            border-radius: 18px;
+            word-wrap: break-word;
+        }
+
+        .message-user .message-bubble {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border-bottom-right-radius: 4px;
+        }
+
+        .message-assistant .message-bubble {
+            background: white;
+            color: #1f2937;
+            border: 1px solid #e1e8ed;
+            border-bottom-left-radius: 4px;
+            text-align: left;
+        }
+
+        .input-container {
+            padding: 20px;
+            background: white;
+            border-top: 1px solid #e1e8ed;
+        }
+
+        .input-wrapper {
+            display: flex;
+            gap: 10px;
+        }
+
+        .input-wrapper textarea {
+            flex: 1;
+            padding: 12px 15px;
+            border: 2px solid #e1e8ed;
+            border-radius: 12px;
+            font-size: 14px;
+            font-family: inherit;
+            resize: none;
+            min-height: 50px;
+            max-height: 150px;
+        }
+
+        .input-wrapper textarea:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .send-button {
+            padding: 12px 30px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 12px;
+            font-size: 14px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s;
+        }
+
+        .send-button:hover:not(:disabled) {
+            transform: translateY(-2px);
+        }
+
+        .send-button:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+        }
+
+        .error {
+            color: #ef4444;
+            background: #fef2f2;
+            padding: 12px;
+            border-radius: 8px;
+            margin-top: 10px;
+            font-size: 14px;
+        }
+
+        .typing-indicator {
+            display: none;
+            padding: 15px 20px;
+            background: white;
+            border: 1px solid #e1e8ed;
+            border-radius: 18px;
+            border-bottom-left-radius: 4px;
+            max-width: 70px;
+        }
+
+        .typing-indicator.active {
+            display: inline-block;
+        }
+
+        .typing-indicator span {
+            height: 8px;
+            width: 8px;
+            background: #667eea;
+            border-radius: 50%;
+            display: inline-block;
+            margin-right: 4px;
+            animation: typing 1.4s infinite;
+        }
+
+        .typing-indicator span:nth-child(2) {
+            animation-delay: 0.2s;
+        }
+
+        .typing-indicator span:nth-child(3) {
+            animation-delay: 0.4s;
+        }
+
+        @keyframes typing {
+            0%, 60%, 100% {
+                opacity: 0.3;
+                transform: translateY(0);
+            }
+            30% {
+                opacity: 1;
+                transform: translateY(-10px);
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🔍 Internal Audit AI System</h1>
+            <p>Agentic AI-Powered Audit Workflow</p>
+        </div>
+
+        <!-- Login Form -->
+        <div id="loginForm" class="login-form">
+            <h2>Login</h2>
+            <div class="form-group">
+                <label for="username">Username</label>
+                <input type="text" id="username" placeholder="Enter username" value="auditor">
+            </div>
+            <div class="form-group">
+                <label for="password">Password</label>
+                <input type="password" id="password" placeholder="Enter password" value="auditor123">
+            </div>
+            <button class="btn" onclick="login()">Login</button>
+            <div id="loginError"></div>
+        </div>
+
+        <!-- Main Chat Interface -->
+        <div id="mainContent" class="main-content">
+            <!-- Progress Steps -->
+            <div class="progress-container" id="progressContainer"></div>
+
+            <!-- Chat Messages -->
+            <div class="chat-container">
+                <div class="messages" id="messages">
+                    <div class="message message-assistant">
+                        <div class="message-bubble">
+                            Welcome to the Internal Audit AI System! 👋<br><br>
+                            I can help you conduct comprehensive audits using our multi-agent workflow. 
+                            Ask me to perform an audit, analyze financial statements, assess risks, or review compliance.
+                        </div>
+                    </div>
+                </div>
+                
+                <!-- Input -->
+                <div class="input-container">
+                    <div class="input-wrapper">
+                        <textarea 
+                            id="messageInput" 
+                            placeholder="Ask me to conduct an audit, analyze risks, or review compliance..."
+                            onkeypress="handleKeyPress(event)"
+                        ></textarea>
+                        <button class="send-button" onclick="sendMessage()" id="sendButton">
+                            Send
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        const API_URL = 'http://localhost:8000';
+        let token = null;
+        let websocket = null;
+        let currentSessionId = null;
+
+        async function login() {
+            const username = document.getElementById('username').value;
+            const password = document.getElementById('password').value;
+            const errorDiv = document.getElementById('loginError');
+
+            try {
+                const response = await fetch(`${API_URL}/api/auth/login`, {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ username, password })
+                });
+
+                if (response.ok) {
+                    const data = await response.json();
+                    token = data.access_token;
+                    document.getElementById('loginForm').style.display = 'none';
+                    document.getElementById('mainContent').style.display = 'flex';
+                    connectWebSocket();
+                } else {
+                    const error = await response.json();
+                    errorDiv.innerHTML = `<div class="error">${error.detail}</div>`;
+                }
+            } catch (error) {
+                errorDiv.innerHTML = `<div class="error">Connection error: ${error.message}</div>`;
+            }
+        }
+
+        function connectWebSocket() {
+            websocket = new WebSocket(`ws://localhost:8000/ws/chat?token=${token}`);
+
+            websocket.onopen = () => {
+                console.log('WebSocket connected');
+            };
+
+            websocket.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                handleWebSocketMessage(data);
+            };
+
+            websocket.onerror = (error) => {
+                console.error('WebSocket error:', error);
+                addMessage('System error occurred. Please refresh the page.', 'assistant');
+            };
+
+            websocket.onclose = () => {
+                console.log('WebSocket disconnected');
+            };
+        }
+
+        function handleWebSocketMessage(data) {
+            const { type, data: payload } = data;
+
+            switch (type) {
+                case 'connected':
+                    console.log('Connected:', payload.message);
+                    break;
+                
+                case 'progress':
+                    updateProgress(payload);
+                    break;
+                
+                case 'message_chunk':
+                    // Handle streaming chunks
+                    break;
+                
+                case 'complete':
+                    addMessage(payload.full_response, 'assistant');
+                    enableInput();
+                    break;
+                
+                case 'error':
+                    addMessage(`Error: ${payload.error}`, 'assistant');
+                    enableInput();
+                    break;
+            }
+        }
+
+        function updateProgress(progress) {
+            const container = document.getElementById('progressContainer');
+            const stepId = `step-${progress.step_order}`;
+            let stepElement = document.getElementById(stepId);
+
+            if (!stepElement) {
+                stepElement = document.createElement('div');
+                stepElement.id = stepId;
+                stepElement.className = 'progress-step';
+                container.appendChild(stepElement);
+            }
+
+            // Update class based on status
+            stepElement.className = `progress-step ${progress.status}`;
+
+            // Get status badge color
+            const statusClass = `status-${progress.status.replace('_', '-')}`;
+
+            stepElement.innerHTML = `
+                <div class="progress-step-header">
+                    <span class="progress-step-title">${progress.step_name}</span>
+                    <span class="progress-step-status ${statusClass}">${progress.status.replace('_', ' ').toUpperCase()}</span>
+                </div>
+                <div class="progress-step-message">${progress.message}</div>
+                ${progress.agent_name ? `<div class="progress-step-message">Agent: ${progress.agent_name}</div>` : ''}
+                <div class="progress-bar">
+                    <div class="progress-bar-fill" style="width: ${progress.progress_percentage}%"></div>
+                </div>
+            `;
+
+            // Scroll to latest step
+            stepElement.scrollIntoView({ behavior: 'smooth', block: 'end' });
+        }
+
+        function sendMessage() {
+            const input = document.getElementById('messageInput');
+            const message = input.value.trim();
+
+            if (!message || !websocket) return;
+
+            addMessage(message, 'user');
+            
+            websocket.send(JSON.stringify({
+                query: message,
+                session_id: currentSessionId,
+                audit_id: null
+            }));
+
+            input.value = '';
+            disableInput();
+            clearProgress();
+            showTypingIndicator();
+        }
+
+        function addMessage(content, role) {
+            hideTypingIndicator();
+            const messagesDiv = document.getElementById('messages');
+            const messageDiv = document.createElement('div');
+            messageDiv.className = `message message-${role}`;
+            
+            // Convert markdown-style formatting to HTML
+            const formattedContent = content
+                .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
+                .replace(/\n/g, '<br>');
+            
+            messageDiv.innerHTML = `
+                <div class="message-bubble">${formattedContent}</div>
+            `;
+            
+            messagesDiv.appendChild(messageDiv);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function showTypingIndicator() {
+            const messagesDiv = document.getElementById('messages');
+            const indicator = document.createElement('div');
+            indicator.id = 'typingIndicator';
+            indicator.className = 'message message-assistant';
+            indicator.innerHTML = `
+                <div class="typing-indicator active">
+                    <span></span>
+                    <span></span>
+                    <span></span>
+                </div>
+            `;
+            messagesDiv.appendChild(indicator);
+            messagesDiv.scrollTop = messagesDiv.scrollHeight;
+        }
+
+        function hideTypingIndicator() {
+            const indicator = document.getElementById('typingIndicator');
+            if (indicator) {
+                indicator.remove();
+            }
+        }
+
+        function clearProgress() {
+            document.getElementById('progressContainer').innerHTML = '';
+        }
+
+        function disableInput() {
+            document.getElementById('messageInput').disabled = true;
+            document.getElementById('sendButton').disabled = true;
+        }
+
+        function enableInput() {
+            document.getElementById('messageInput').disabled = false;
+            document.getElementById('sendButton').disabled = false;
+            document.getElementById('messageInput').focus();
+        }
+
+        function handleKeyPress(event) {
+            if (event.key === 'Enter' && !event.shiftKey) {
+                event.preventDefault();
+                sendMessage();
+            }
+        }
+
+        // Auto-resize textarea
+        document.getElementById('messageInput').addEventListener('input', function() {
+            this.style.height = 'auto';
+            this.style.height = (this.scrollHeight) + 'px';
+        });
+    </script>
+</body>
+</html>

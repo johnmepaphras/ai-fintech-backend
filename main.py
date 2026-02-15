@@ -1,82 +1,93 @@
-"""
-AI Workflow Analytics - Main Application Entry Point
-"""
-
-import os
-from dotenv import load_dotenv
-
-load_dotenv(override=True)
-os.environ["PYDANTIC_VERSION"] = "2"
-
-from fastapi import FastAPI
-from fastapi.responses import RedirectResponse
+from fastapi import FastAPI, Depends
 from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
+import logging
+from config import get_settings
+from database import init_db
+from routes import auth, clients_audits, documents, chat
 
-from app.core.config import settings
-from app.core.logging import setup_logging, get_logger
-from app.middleware.error_handler import (
-    http_exception_handler,
-    validation_exception_handler,
-    general_exception_handler,
+# Configure logging
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
-from app.middleware.metrics import MetricsMiddleware
-from app.api.v1.router import api_router
-from starlette.exceptions import HTTPException as StarletteHTTPException
-from fastapi.exceptions import RequestValidationError
+logger = logging.getLogger(__name__)
 
-setup_logging(settings.LOG_LEVEL)
-logger = get_logger(__name__)
+settings = get_settings()
 
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Application lifespan events"""
+    # Startup
+    logger.info("Starting Internal Audit AI System...")
+    try:
+        await init_db()
+        logger.info("Database initialized successfully")
+    except Exception as e:
+        logger.error(f"Error initializing database: {e}")
+        raise
+    
+    yield
+    
+    # Shutdown
+    logger.info("Shutting down Internal Audit AI System...")
+
+
+# Create FastAPI app
 app = FastAPI(
     title=settings.APP_NAME,
     version=settings.APP_VERSION,
-    description="AI-powered workflow analytics backend",
-    docs_url="/docs",
-    redoc_url="/redoc",
+    description="AI-powered Internal Audit System with Agentic Workflow",
+    lifespan=lifespan
 )
 
+# CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
+    allow_origins=["*"],  # Configure this properly in production
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
-app.add_middleware(MetricsMiddleware)
 
-app.add_exception_handler(StarletteHTTPException, http_exception_handler)
-app.add_exception_handler(RequestValidationError, validation_exception_handler)
-app.add_exception_handler(Exception, general_exception_handler)
-
-app.include_router(api_router)
+# Health check endpoint
+@app.get("/health")
+async def health_check():
+    """Health check endpoint"""
+    return {
+        "status": "healthy",
+        "app": settings.APP_NAME,
+        "version": settings.APP_VERSION
+    }
 
 
 @app.get("/")
-async def redirect_root():
-    """Redirect root to API documentation."""
-    return RedirectResponse("/docs")
+async def root():
+    """Root endpoint"""
+    return {
+        "message": "Welcome to Internal Audit AI System",
+        "docs": "/docs",
+        "health": "/health"
+    }
 
 
-@app.on_event("startup")
-async def startup_event():
-    """Application startup event."""
-    logger.info(f"Starting {settings.APP_NAME}...")
-    logger.info(f"Environment: {settings.ENVIRONMENT}")
-
-
-@app.on_event("shutdown")
-async def shutdown_event():
-    """Application shutdown event."""
-    logger.info(f"Shutting down {settings.APP_NAME}...")
+# Include routers
+app.include_router(auth.router)
+app.include_router(clients_audits.client_router)
+app.include_router(clients_audits.audit_router)
+app.include_router(documents.router)
+app.include_router(chat.router)
+app.include_router(chat.chat_router)
 
 
 if __name__ == "__main__":
     import uvicorn
-
     uvicorn.run(
         "app.main:app",
-        host=settings.HOST,
-        port=settings.PORT,
-        reload=settings.ENVIRONMENT != "production",
+        host="0.0.0.0",
+        port=8000,
+        reload=settings.DEBUG,
+        log_level="info"
     )
