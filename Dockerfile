@@ -32,4 +32,4 @@ EXPOSE 3060
 
 # Run supervisord
 # CMD ["uv", "run", "supervisord", "-c", "/etc/supervisord.conf"]
-CMD ["uv", "run", "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "3060"]
+CMD ["uv", "run", "uvicorn", "app.test_8:app", "--host", "0.0.0.0", "--port", "3060"]
