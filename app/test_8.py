@@ -1753,13 +1753,16 @@ def health_check():
         uptime_seconds=round(uptime, 2)
     )
 
+# 1. Define a schema for your request body
+class AnalyzeRequest(BaseModel):
+    query: str
+    folder: Optional[str] = "./data"  # Default value makes it optional
 
-@app.get("/analyze")
+@app.post("/analyze")
 @limiter.limit("10/minute")  # Rate limiting: 10 requests per minute per IP
 async def analyze_stream(
     request: Request,
-    query: str,
-    folder: str = "./data"
+    data: AnalyzeRequest  # FastAPI looks for this in the request body
 ):
     """
     Streaming analysis endpoint with enterprise features.
@@ -1784,6 +1787,10 @@ async def analyze_stream(
     Example:
         GET /analyze?query=Show top 10 products by revenue&folder=./data
     """
+    # Access variables via the 'data' object
+    query = data.query
+    folder = data.folder
+
     # Generate correlation ID for request tracking
     correlation_id = str(uuid.uuid4())
     

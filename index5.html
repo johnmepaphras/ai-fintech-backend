@@ -1,0 +1,1369 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Enterprise AI Data Analytics - v2.0</title>
+    
+    <!-- React & ReactDOM -->
+    <script src="https://unpkg.com/react@18/umd/react.development.js"></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    
+    <!-- Recharts for visualizations -->
+    <script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
+    <script src="https://unpkg.com/recharts@2.12.7/umd/Recharts.js"></script>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- Custom Tailwind config -->
+    <script>
+        tailwind.config = {
+            darkMode: 'class',
+            theme: {
+                extend: {
+                    animation: {
+                        'fadeIn': 'fadeIn 0.5s ease-out',
+                        'slideIn': 'slideIn 0.3s ease-out',
+                        'pulse-slow': 'pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+                    }
+                }
+            }
+        }
+    </script>
+</head>
+<body class="bg-gray-50 dark:bg-gray-900 transition-colors duration-200">
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useEffect, useRef, useCallback, useMemo } = React;
+        const { 
+            BarChart, Bar, LineChart, Line, PieChart, Pie, AreaChart, Area,
+            ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Cell,
+            Tooltip, ResponsiveContainer, Legend 
+        } = window.Recharts;
+
+        // ============================================================
+        // CONSTANTS & CONFIGURATION
+        // ============================================================
+        
+        const API_BASE_URL = 'http://localhost:8000';
+        const COLORS = ['#3b82f6', '#8b5cf6', '#ec4899', '#f59e0b', '#10b981', '#06b6d4'];
+        const MAX_RETRIES = 3;
+        const RETRY_DELAYS = [2000, 5000, 10000]; // Exponential backoff in ms
+        const CONNECTION_TIMEOUT = 5000; // 5 seconds
+        const HEARTBEAT_INTERVAL = 30000; // 30 seconds
+
+        // ============================================================
+        // TOAST NOTIFICATION SYSTEM
+        // ============================================================
+        
+        function Toast({ message, type = 'info', onClose }) {
+            useEffect(() => {
+                const timer = setTimeout(onClose, 5000);
+                return () => clearTimeout(timer);
+            }, [onClose]);
+
+            const typeStyles = {
+                success: 'bg-green-500 border-green-600',
+                error: 'bg-red-500 border-red-600',
+                warning: 'bg-yellow-500 border-yellow-600',
+                info: 'bg-blue-500 border-blue-600',
+            };
+
+            const icons = {
+                success: '✓',
+                error: '✕',
+                warning: '⚠',
+                info: 'ℹ',
+            };
+
+            return (
+                <div className={`fixed top-4 right-4 ${typeStyles[type]} text-white px-6 py-4 rounded-lg shadow-lg border-l-4 animate-slideIn z-50 max-w-md`}>
+                    <div className="flex items-start gap-3">
+                        <span className="text-xl font-bold">{icons[type]}</span>
+                        <div className="flex-1">
+                            <p className="font-medium">{message}</p>
+                        </div>
+                        <button 
+                            onClick={onClose}
+                            className="ml-2 text-white hover:text-gray-200 font-bold text-lg"
+                        >
+                            ×
+                        </button>
+                    </div>
+                </div>
+            );
+        }
+
+        // Toast container component
+        function ToastContainer({ toasts, removeToast }) {
+            return (
+                <div className="fixed top-4 right-4 z-50 space-y-2">
+                    {toasts.map(toast => (
+                        <Toast
+                            key={toast.id}
+                            message={toast.message}
+                            type={toast.type}
+                            onClose={() => removeToast(toast.id)}
+                        />
+                    ))}
+                </div>
+            );
+        }
+
+        // ============================================================
+        // CHART RENDERER WITH VALIDATION
+        // ============================================================
+        
+        function ChartRenderer({ chartType, chartData, darkMode }) {
+            // Comprehensive validation
+            if (!chartData || !Array.isArray(chartData) || chartData.length === 0) {
+                return (
+                    <div className="flex items-center justify-center h-64 text-gray-400 dark:text-gray-600">
+                        <div className="text-center">
+                            <div className="text-4xl mb-2">📊</div>
+                            <div className="text-sm">No chart data available</div>
+                        </div>
+                    </div>
+                );
+            }
+
+            // Validate data structure
+            if (!chartData[0] || typeof chartData[0] !== 'object') {
+                console.error('Invalid chart data structure:', chartData);
+                return (
+                    <div className="flex items-center justify-center h-64 text-red-400">
+                        <div className="text-center">
+                            <div className="text-4xl mb-2">⚠️</div>
+                            <div className="text-sm">Invalid chart data format</div>
+                        </div>
+                    </div>
+                );
+            }
+
+            // Detect data keys dynamically
+            const firstItem = chartData[0];
+            const dataKeys = Object.keys(firstItem).filter(key => 
+                key !== 'name' && key !== 'label' && key !== 'category'
+            );
+            
+            const nameKey = firstItem.name !== undefined ? 'name' : 
+                           firstItem.label !== undefined ? 'label' :
+                           firstItem.category !== undefined ? 'category' :
+                           Object.keys(firstItem)[0];
+            
+            const valueKey = dataKeys.length > 0 ? dataKeys[0] : 'value';
+
+            // Check if we have the required keys
+            if (!nameKey || !valueKey) {
+                console.error('Missing required keys in chart data:', firstItem);
+                return null;
+            }
+
+            const commonProps = {
+                width: '100%',
+                height: 300
+            };
+
+            const chartColors = darkMode ? 
+                ['#60a5fa', '#a78bfa', '#f472b6', '#fbbf24', '#34d399', '#22d3ee'] :
+                COLORS;
+
+            try {
+                switch (chartType?.toLowerCase()) {
+                    case 'bar':
+                        return (
+                            <ResponsiveContainer {...commonProps}>
+                                <BarChart data={chartData}>
+                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={darkMode ? '#374151' : '#e5e7eb'} />
+                                    <XAxis dataKey={nameKey} stroke={darkMode ? '#9ca3af' : '#6b7280'} />
+                                    <YAxis stroke={darkMode ? '#9ca3af' : '#6b7280'} />
+                                    <Tooltip 
+                                        cursor={{fill: darkMode ? '#1f2937' : '#f3f4f6'}}
+                                        contentStyle={{
+                                            backgroundColor: darkMode ? '#1f2937' : '#ffffff',
+                                            border: `1px solid ${darkMode ? '#374151' : '#e5e7eb'}`,
+                                            borderRadius: '0.5rem'
+                                        }}
+                                    />
+                                    <Legend />
+                                    <Bar dataKey={valueKey} fill={chartColors[0]} radius={[4, 4, 0, 0]} />
+                                </BarChart>
+                            </ResponsiveContainer>
+                        );
+                    
+                    case 'line':
+                        return (
+                            <ResponsiveContainer {...commonProps}>
+                                <LineChart data={chartData}>
+                                    <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#374151' : '#e5e7eb'} />
+                                    <XAxis dataKey={nameKey} stroke={darkMode ? '#9ca3af' : '#6b7280'} />
+                                    <YAxis stroke={darkMode ? '#9ca3af' : '#6b7280'} />
+                                    <Tooltip 
+                                        contentStyle={{
+                                            backgroundColor: darkMode ? '#1f2937' : '#ffffff',
+                                            border: `1px solid ${darkMode ? '#374151' : '#e5e7eb'}`,
+                                            borderRadius: '0.5rem'
+                                        }}
+                                    />
+                                    <Legend />
+                                    <Line type="monotone" dataKey={valueKey} stroke={chartColors[0]} strokeWidth={2} dot={{ r: 4 }} />
+                                </LineChart>
+                            </ResponsiveContainer>
+                        );
+                    
+                    case 'area':
+                        return (
+                            <ResponsiveContainer {...commonProps}>
+                                <AreaChart data={chartData}>
+                                    <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#374151' : '#e5e7eb'} />
+                                    <XAxis dataKey={nameKey} stroke={darkMode ? '#9ca3af' : '#6b7280'} />
+                                    <YAxis stroke={darkMode ? '#9ca3af' : '#6b7280'} />
+                                    <Tooltip 
+                                        contentStyle={{
+                                            backgroundColor: darkMode ? '#1f2937' : '#ffffff',
+                                            border: `1px solid ${darkMode ? '#374151' : '#e5e7eb'}`,
+                                            borderRadius: '0.5rem'
+                                        }}
+                                    />
+                                    <Legend />
+                                    <Area type="monotone" dataKey={valueKey} stroke={chartColors[0]} fill={chartColors[0]} fillOpacity={0.6} />
+                                </AreaChart>
+                            </ResponsiveContainer>
+                        );
+                    
+                    case 'pie':
+                        return (
+                            <ResponsiveContainer {...commonProps}>
+                                <PieChart>
+                                    <Pie
+                                        data={chartData}
+                                        dataKey={valueKey}
+                                        nameKey={nameKey}
+                                        cx="50%"
+                                        cy="50%"
+                                        outerRadius={100}
+                                        label
+                                    >
+                                        {chartData.map((entry, index) => (
+                                            <Cell key={`cell-${index}`} fill={chartColors[index % chartColors.length]} />
+                                        ))}
+                                    </Pie>
+                                    <Tooltip 
+                                        contentStyle={{
+                                            backgroundColor: darkMode ? '#1f2937' : '#ffffff',
+                                            border: `1px solid ${darkMode ? '#374151' : '#e5e7eb'}`,
+                                            borderRadius: '0.5rem'
+                                        }}
+                                    />
+                                    <Legend />
+                                </PieChart>
+                            </ResponsiveContainer>
+                        );
+                    
+                    case 'scatter':
+                        return (
+                            <ResponsiveContainer {...commonProps}>
+                                <ScatterChart>
+                                    <CartesianGrid strokeDasharray="3 3" stroke={darkMode ? '#374151' : '#e5e7eb'} />
+                                    <XAxis dataKey={nameKey} stroke={darkMode ? '#9ca3af' : '#6b7280'} />
+                                    <YAxis dataKey={valueKey} stroke={darkMode ? '#9ca3af' : '#6b7280'} />
+                                    <Tooltip 
+                                        cursor={{ strokeDasharray: '3 3' }}
+                                        contentStyle={{
+                                            backgroundColor: darkMode ? '#1f2937' : '#ffffff',
+                                            border: `1px solid ${darkMode ? '#374151' : '#e5e7eb'}`,
+                                            borderRadius: '0.5rem'
+                                        }}
+                                    />
+                                    <Legend />
+                                    <Scatter name="Data Points" data={chartData} fill={chartColors[0]} />
+                                </ScatterChart>
+                            </ResponsiveContainer>
+                        );
+                    
+                    default:
+                        // Fallback to bar chart
+                        return (
+                            <ResponsiveContainer {...commonProps}>
+                                <BarChart data={chartData}>
+                                    <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={darkMode ? '#374151' : '#e5e7eb'} />
+                                    <XAxis dataKey={nameKey} stroke={darkMode ? '#9ca3af' : '#6b7280'} />
+                                    <YAxis stroke={darkMode ? '#9ca3af' : '#6b7280'} />
+                                    <Tooltip 
+                                        cursor={{fill: darkMode ? '#1f2937' : '#f3f4f6'}}
+                                        contentStyle={{
+                                            backgroundColor: darkMode ? '#1f2937' : '#ffffff',
+                                            border: `1px solid ${darkMode ? '#374151' : '#e5e7eb'}`,
+                                            borderRadius: '0.5rem'
+                                        }}
+                                    />
+                                    <Legend />
+                                    <Bar dataKey={valueKey} fill={chartColors[0]} radius={[4, 4, 0, 0]} />
+                                </BarChart>
+                            </ResponsiveContainer>
+                        );
+                }
+            } catch (error) {
+                console.error('Chart rendering error:', error);
+                return (
+                    <div className="flex items-center justify-center h-64 text-red-400">
+                        <div className="text-center">
+                            <div className="text-4xl mb-2">⚠️</div>
+                            <div className="text-sm">Chart rendering failed</div>
+                        </div>
+                    </div>
+                );
+            }
+        }
+
+        // ============================================================
+        // INSIGHT CARD COMPONENT
+        // ============================================================
+        
+        function InsightCard({ insight, index, darkMode, onExport }) {
+            const hasChart = insight.chart_type && insight.chart_data && insight.chart_data.length > 0;
+            
+            // Risk level color mapping
+            const riskColors = {
+                critical: darkMode ? 'bg-red-900 text-red-200 border-red-700' : 'bg-red-100 text-red-800 border-red-300',
+                high: darkMode ? 'bg-orange-900 text-orange-200 border-orange-700' : 'bg-orange-100 text-orange-800 border-orange-300',
+                medium: darkMode ? 'bg-yellow-900 text-yellow-200 border-yellow-700' : 'bg-yellow-100 text-yellow-800 border-yellow-300',
+                low: darkMode ? 'bg-green-900 text-green-200 border-green-700' : 'bg-green-100 text-green-800 border-green-300',
+                informational: darkMode ? 'bg-blue-900 text-blue-200 border-blue-700' : 'bg-blue-100 text-blue-800 border-blue-300'
+            };
+            
+            // Compliance status colors
+            const complianceColors = {
+                compliant: darkMode ? 'bg-green-900 text-green-200' : 'bg-green-100 text-green-800',
+                non_compliant: darkMode ? 'bg-red-900 text-red-200' : 'bg-red-100 text-red-800',
+                partially_compliant: darkMode ? 'bg-yellow-900 text-yellow-200' : 'bg-yellow-100 text-yellow-800',
+                under_review: darkMode ? 'bg-blue-900 text-blue-200' : 'bg-blue-100 text-blue-800',
+                not_applicable: darkMode ? 'bg-gray-700 text-gray-200' : 'bg-gray-100 text-gray-800'
+            };
+            
+            return (
+                <div className={`${
+                    darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
+                } p-6 rounded-lg shadow-md border-l-4 animate-fadeIn ${
+                    insight.risk_level ? riskColors[insight.risk_level]?.replace('bg-', 'border-l-').split(' ')[0] : ''
+                }`}>
+                    {/* Header Section */}
+                    <div className="flex items-start justify-between mb-4">
+                        <div className="flex-1">
+                            {/* Badge Row */}
+                            <div className="flex items-center gap-2 mb-3 flex-wrap">
+                                <span className={`${
+                                    darkMode ? 'bg-blue-900 text-blue-200' : 'bg-blue-100 text-blue-800'
+                                } text-xs font-semibold px-2.5 py-1 rounded`}>
+                                    Finding #{index + 1}
+                                </span>
+                                
+                                {insight.risk_level && (
+                                    <span className={`${
+                                        riskColors[insight.risk_level]
+                                    } text-xs font-bold px-2.5 py-1 rounded border uppercase`}>
+                                        🚨 {insight.risk_level.replace('_', ' ')}
+                                    </span>
+                                )}
+                                
+                                {insight.audit_category && (
+                                    <span className={`${
+                                        darkMode ? 'bg-purple-900 text-purple-200' : 'bg-purple-100 text-purple-800'
+                                    } text-xs font-semibold px-2.5 py-1 rounded capitalize`}>
+                                        {insight.audit_category.replace(/_/g, ' ')}
+                                    </span>
+                                )}
+                                
+                                {insight.compliance_status && (
+                                    <span className={`${
+                                        complianceColors[insight.compliance_status]
+                                    } text-xs font-semibold px-2.5 py-1 rounded capitalize`}>
+                                        {insight.compliance_status.replace(/_/g, ' ')}
+                                    </span>
+                                )}
+                                
+                                {insight.remediation_priority && (
+                                    <span className={`${
+                                        darkMode ? 'bg-indigo-900 text-indigo-200' : 'bg-indigo-100 text-indigo-800'
+                                    } text-xs font-semibold px-2.5 py-1 rounded`}>
+                                        P{insight.remediation_priority} Priority
+                                    </span>
+                                )}
+                                
+                                {insight.confidence && (
+                                    <span className={`${
+                                        darkMode ? 'bg-gray-700 text-gray-200' : 'bg-gray-100 text-gray-800'
+                                    } text-xs font-semibold px-2.5 py-1 rounded`}>
+                                        {Math.round(insight.confidence * 100)}% confidence
+                                    </span>
+                                )}
+                            </div>
+                            
+                            {/* Title */}
+                            <h3 className={`text-xl font-bold ${
+                                darkMode ? 'text-gray-100' : 'text-gray-800'
+                            } mb-3`}>
+                                {insight.title}
+                            </h3>
+                            
+                            {/* Description */}
+                            <p className={`${
+                                darkMode ? 'text-gray-300' : 'text-gray-600'
+                            } leading-relaxed mb-4`}>
+                                {insight.description}
+                            </p>
+                        </div>
+                        
+                        {onExport && (
+                            <button
+                                onClick={() => onExport(insight)}
+                                className={`ml-4 p-2 rounded-lg hover:bg-opacity-80 transition-colors ${
+                                    darkMode ? 'bg-gray-700 text-gray-300 hover:bg-gray-600' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'
+                                }`}
+                                title="Export finding"
+                            >
+                                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4" />
+                                </svg>
+                            </button>
+                        )}
+                    </div>
+                    
+                    {/* Impact & Evidence Section */}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                        {/* Financial Impact */}
+                        {insight.financial_impact && (
+                            <div className={`${
+                                darkMode ? 'bg-red-900 bg-opacity-20 border-red-700' : 'bg-red-50 border-red-200'
+                            } p-3 rounded-lg border`}>
+                                <div className={`text-xs font-medium ${
+                                    darkMode ? 'text-red-300' : 'text-red-900'
+                                } mb-1`}>
+                                    💰 Financial Impact
+                                </div>
+                                <div className={`text-lg font-bold ${
+                                    darkMode ? 'text-red-200' : 'text-red-800'
+                                }`}>
+                                    {insight.financial_impact}
+                                </div>
+                            </div>
+                        )}
+                        
+                        {/* Metric Value */}
+                        {insight.metric_value && !insight.financial_impact && (
+                            <div className={`${
+                                darkMode ? 'bg-gradient-to-r from-blue-900 to-purple-900' : 'bg-gradient-to-r from-blue-50 to-purple-50'
+                            } p-3 rounded-lg`}>
+                                <div className={`text-xs font-medium ${
+                                    darkMode ? 'text-blue-200' : 'text-blue-900'
+                                } mb-1`}>
+                                    📊 Key Metric
+                                </div>
+                                <div className={`text-lg font-bold ${
+                                    darkMode ? 'text-purple-200' : 'text-purple-900'
+                                }`}>
+                                    {insight.metric_value}
+                                </div>
+                            </div>
+                        )}
+                        
+                        {/* Sample Size & Error Rate */}
+                        {(insight.sample_size || insight.error_rate) && (
+                            <div className={`${
+                                darkMode ? 'bg-gray-700' : 'bg-gray-50'
+                            } p-3 rounded-lg`}>
+                                <div className={`text-xs font-medium ${
+                                    darkMode ? 'text-gray-300' : 'text-gray-700'
+                                } mb-1`}>
+                                    🔬 Evidence
+                                </div>
+                                {insight.sample_size && (
+                                    <div className={`text-sm ${darkMode ? 'text-gray-200' : 'text-gray-800'}`}>
+                                        Sample: {insight.sample_size}
+                                    </div>
+                                )}
+                                {insight.error_rate && (
+                                    <div className={`text-sm font-semibold ${darkMode ? 'text-orange-300' : 'text-orange-700'}`}>
+                                        Error Rate: {insight.error_rate}
+                                    </div>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                    
+                    {/* Control Weakness */}
+                    {insight.control_weakness && (
+                        <div className={`${
+                            darkMode ? 'bg-yellow-900 bg-opacity-20 border-yellow-700' : 'bg-yellow-50 border-yellow-200'
+                        } p-3 rounded-lg border mb-4`}>
+                            <div className={`text-xs font-semibold ${
+                                darkMode ? 'text-yellow-300' : 'text-yellow-900'
+                            } mb-1`}>
+                                ⚠️ Control Weakness
+                            </div>
+                            <div className={`text-sm ${darkMode ? 'text-yellow-200' : 'text-yellow-800'}`}>
+                                {insight.control_weakness}
+                            </div>
+                        </div>
+                    )}
+                    
+                    {/* Affected Entities */}
+                    {insight.affected_entities && insight.affected_entities.length > 0 && (
+                        <div className={`${
+                            darkMode ? 'bg-gray-700' : 'bg-gray-50'
+                        } p-3 rounded-lg mb-4`}>
+                            <div className={`text-xs font-semibold ${
+                                darkMode ? 'text-gray-300' : 'text-gray-700'
+                            } mb-2`}>
+                                🏢 Affected Entities
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                {insight.affected_entities.map((entity, idx) => (
+                                    <span key={idx} className={`${
+                                        darkMode ? 'bg-gray-600 text-gray-200' : 'bg-gray-200 text-gray-800'
+                                    } text-xs px-2 py-1 rounded`}>
+                                        {entity}
+                                    </span>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                    
+                    {/* Recommendation */}
+                    <div className={`${
+                        darkMode ? 'bg-green-900 bg-opacity-20 border-green-700' : 'bg-green-50 border-green-200'
+                    } p-4 rounded-lg border mb-4`}>
+                        <div className={`text-sm font-bold ${
+                            darkMode ? 'text-green-300' : 'text-green-900'
+                        } mb-2 flex items-center gap-2`}>
+                            <span>💡</span>
+                            <span>Recommendation</span>
+                        </div>
+                        <p className={`text-sm ${darkMode ? 'text-green-200' : 'text-green-800'}`}>
+                            {insight.recommendation}
+                        </p>
+                        
+                        {/* Remediation Details */}
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mt-3">
+                            {insight.responsible_party && (
+                                <div className={`text-xs ${darkMode ? 'text-green-300' : 'text-green-700'}`}>
+                                    <span className="font-semibold">Owner:</span> {insight.responsible_party}
+                                </div>
+                            )}
+                            {insight.estimated_remediation_days && (
+                                <div className={`text-xs ${darkMode ? 'text-green-300' : 'text-green-700'}`}>
+                                    <span className="font-semibold">Timeline:</span> {insight.estimated_remediation_days} days
+                                </div>
+                            )}
+                            {insight.audit_standard && (
+                                <div className={`text-xs ${darkMode ? 'text-green-300' : 'text-green-700'}`}>
+                                    <span className="font-semibold">Standard:</span> {insight.audit_standard}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                    
+                    {/* Tags */}
+                    {insight.tags && insight.tags.length > 0 && (
+                        <div className="mb-4">
+                            <div className={`text-xs font-semibold ${
+                                darkMode ? 'text-gray-400' : 'text-gray-500'
+                            } mb-2`}>
+                                🏷️ Tags
+                            </div>
+                            <div className="flex flex-wrap gap-2">
+                                {insight.tags.map((tag, idx) => (
+                                    <span key={idx} className={`${
+                                        darkMode ? 'bg-gray-700 text-gray-300' : 'bg-gray-100 text-gray-700'
+                                    } text-xs px-2 py-1 rounded`}>
+                                        {tag}
+                                    </span>
+                                ))}
+                            </div>
+                        </div>
+                    )}
+                    
+                    {/* Chart Visualization */}
+                    {hasChart && (
+                        <div className={`mt-4 p-4 rounded-lg ${
+                            darkMode ? 'bg-gray-900' : 'bg-gray-50'
+                        }`}>
+                            <div className={`text-sm font-semibold ${
+                                darkMode ? 'text-gray-300' : 'text-gray-700'
+                            } mb-3`}>
+                                📈 Data Visualization
+                            </div>
+                            <ChartRenderer 
+                                chartType={insight.chart_type} 
+                                chartData={insight.chart_data}
+                                darkMode={darkMode}
+                            />
+                        </div>
+                    )}
+                    
+                    {/* Footer with metadata */}
+                    {insight.finding_date && (
+                        <div className={`text-xs ${
+                            darkMode ? 'text-gray-500' : 'text-gray-400'
+                        } mt-4 pt-3 border-t ${
+                            darkMode ? 'border-gray-700' : 'border-gray-200'
+                        }`}>
+                            Finding Date: {new Date(insight.finding_date).toLocaleDateString()}
+                        </div>
+                    )}
+                </div>
+            );
+        }
+
+        // ============================================================
+        // PROGRESS BAR COMPONENT
+        // ============================================================
+        
+        function ProgressBar({ progress, darkMode }) {
+            return (
+                <div className={`w-full ${
+                    darkMode ? 'bg-gray-700' : 'bg-gray-200'
+                } rounded-full h-2.5 overflow-hidden`}>
+                    <div 
+                        className="bg-gradient-to-r from-blue-600 to-purple-600 h-2.5 rounded-full transition-all duration-500 ease-out"
+                        style={{ width: `${progress}%` }}
+                    />
+                </div>
+            );
+        }
+
+        // ============================================================
+        // CONNECTION STATUS INDICATOR
+        // ============================================================
+        
+        function ConnectionStatus({ status, darkMode }) {
+            const statusConfig = {
+                connected: { color: 'bg-green-500', text: 'Connected', pulse: false },
+                connecting: { color: 'bg-yellow-500', text: 'Connecting...', pulse: true },
+                disconnected: { color: 'bg-red-500', text: 'Disconnected', pulse: false },
+                error: { color: 'bg-red-600', text: 'Error', pulse: true }
+            };
+
+            const config = statusConfig[status] || statusConfig.disconnected;
+
+            return (
+                <div className="flex items-center gap-2">
+                    <div className={`w-3 h-3 rounded-full ${config.color} ${config.pulse ? 'animate-pulse' : ''}`} />
+                    <span className={`text-sm font-medium ${
+                        darkMode ? 'text-gray-300' : 'text-gray-700'
+                    }`}>
+                        {config.text}
+                    </span>
+                </div>
+            );
+        }
+
+        // ============================================================
+        // ERROR DIALOG
+        // ============================================================
+        
+        function ErrorDialog({ error, onClose, onRetry, darkMode }) {
+            if (!error) return null;
+
+            return (
+                <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
+                    <div className={`${
+                        darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
+                    } rounded-lg shadow-xl max-w-md w-full p-6 border animate-slideIn`}>
+                        <div className="flex items-start gap-4 mb-4">
+                            <div className="flex-shrink-0 w-12 h-12 bg-red-100 dark:bg-red-900 rounded-full flex items-center justify-center">
+                                <span className="text-2xl text-red-600 dark:text-red-300">⚠️</span>
+                            </div>
+                            <div className="flex-1">
+                                <h3 className={`text-lg font-bold mb-2 ${
+                                    darkMode ? 'text-gray-100' : 'text-gray-900'
+                                }`}>
+                                    {error.title || 'Error Occurred'}
+                                </h3>
+                                <p className={`text-sm ${
+                                    darkMode ? 'text-gray-300' : 'text-gray-600'
+                                } mb-2`}>
+                                    {error.message}
+                                </p>
+                                {error.suggestion && (
+                                    <p className={`text-sm ${
+                                        darkMode ? 'text-blue-300' : 'text-blue-600'
+                                    } mt-2`}>
+                                        💡 {error.suggestion}
+                                    </p>
+                                )}
+                                {error.correlation_id && (
+                                    <p className={`text-xs ${
+                                        darkMode ? 'text-gray-500' : 'text-gray-400'
+                                    } mt-2`}>
+                                        ID: {error.correlation_id}
+                                    </p>
+                                )}
+                            </div>
+                        </div>
+                        <div className="flex gap-3">
+                            {onRetry && error.recoverable !== false && (
+                                <button
+                                    onClick={onRetry}
+                                    className="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-medium py-2 px-4 rounded-lg transition-colors"
+                                >
+                                    Retry
+                                </button>
+                            )}
+                            <button
+                                onClick={onClose}
+                                className={`flex-1 ${
+                                    darkMode ? 'bg-gray-700 hover:bg-gray-600 text-gray-200' : 'bg-gray-200 hover:bg-gray-300 text-gray-800'
+                                } font-medium py-2 px-4 rounded-lg transition-colors`}
+                            >
+                                Close
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            );
+        }
+
+        // ============================================================
+        // MAIN APP COMPONENT
+        // ============================================================
+        
+        function App() {
+            // State management
+            const [query, setQuery] = useState('');
+            const [loading, setLoading] = useState(false);
+            const [insights, setInsights] = useState([]);
+            const [statusLog, setStatusLog] = useState([]);
+            const [progress, setProgress] = useState(0);
+            const [currentStep, setCurrentStep] = useState(0);
+            const [isComplete, setIsComplete] = useState(false);
+            const [connectionStatus, setConnectionStatus] = useState('disconnected');
+            const [darkMode, setDarkMode] = useState(false);
+            const [toasts, setToasts] = useState([]);
+            const [error, setError] = useState(null);
+            const [retryCount, setRetryCount] = useState(0);
+            const [correlationId, setCorrelationId] = useState('');
+            
+            const eventSourceRef = useRef(null);
+            const insightsEndRef = useRef(null);
+            const heartbeatRef = useRef(null);
+            const connectionTimeoutRef = useRef(null);
+
+            // Initialize dark mode from localStorage
+            useEffect(() => {
+                const savedDarkMode = localStorage.getItem('darkMode') === 'true';
+                setDarkMode(savedDarkMode);
+                if (savedDarkMode) {
+                    document.documentElement.classList.add('dark');
+                }
+            }, []);
+
+            // Toggle dark mode
+            const toggleDarkMode = useCallback(() => {
+                setDarkMode(prev => {
+                    const newMode = !prev;
+                    localStorage.setItem('darkMode', newMode);
+                    if (newMode) {
+                        document.documentElement.classList.add('dark');
+                    } else {
+                        document.documentElement.classList.remove('dark');
+                    }
+                    return newMode;
+                });
+            }, []);
+
+            // Toast management
+            const addToast = useCallback((message, type = 'info') => {
+                const id = Date.now();
+                setToasts(prev => [...prev, { id, message, type }]);
+            }, []);
+
+            const removeToast = useCallback((id) => {
+                setToasts(prev => prev.filter(toast => toast.id !== id));
+            }, []);
+
+            // Status log management
+            const addStatusLog = useCallback((message, type = 'info') => {
+                const timestamp = new Date().toLocaleTimeString();
+                setStatusLog(prev => [...prev, { timestamp, message, type }]);
+            }, []);
+
+            // Auto-scroll to latest insight
+            useEffect(() => {
+                insightsEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+            }, [insights]);
+
+            // Cleanup on unmount
+            useEffect(() => {
+                return () => {
+                    if (eventSourceRef.current) {
+                        eventSourceRef.current.close();
+                    }
+                    if (heartbeatRef.current) {
+                        clearInterval(heartbeatRef.current);
+                    }
+                    if (connectionTimeoutRef.current) {
+                        clearTimeout(connectionTimeoutRef.current);
+                    }
+                };
+            }, []);
+
+            // Check API health
+            const checkHealth = useCallback(async () => {
+                try {
+                    const response = await fetch(`${API_BASE_URL}/health`, {
+                        signal: AbortSignal.timeout(5000)
+                    });
+                    const data = await response.json();
+                    
+                    if (data.status === 'healthy') {
+                        setConnectionStatus('connected');
+                        addToast('API connection successful', 'success');
+                        return true;
+                    } else {
+                        setConnectionStatus('error');
+                        addToast('API is degraded - some features may not work', 'warning');
+                        return false;
+                    }
+                } catch (err) {
+                    setConnectionStatus('disconnected');
+                    addToast('Cannot connect to API server', 'error');
+                    return false;
+                }
+            }, [addToast]);
+
+            // Start analysis stream with retry logic
+            const startStream = useCallback(async () => {
+                // Validate query
+                if (!query.trim()) {
+                    addToast('Please enter a query', 'warning');
+                    return;
+                }
+
+                if (query.length < 5) {
+                    addToast('Query must be at least 5 characters', 'warning');
+                    return;
+                }
+
+                // Check API health first
+                setConnectionStatus('connecting');
+                const isHealthy = await checkHealth();
+                
+                if (!isHealthy && retryCount === 0) {
+                    setError({
+                        title: 'Connection Failed',
+                        message: 'Unable to connect to the analytics server',
+                        suggestion: 'Please ensure the FastAPI server is running on localhost:8000',
+                        recoverable: true
+                    });
+                    return;
+                }
+
+                // Reset state
+                setLoading(true);
+                setInsights([]);
+                setStatusLog([]);
+                setProgress(0);
+                setCurrentStep(0);
+                setIsComplete(false);
+                setError(null);
+                
+                addStatusLog("🚀 Initiating analysis stream...", 'info');
+                setConnectionStatus('connecting');
+
+                // Setup connection timeout
+                connectionTimeoutRef.current = setTimeout(() => {
+                    if (loading) {
+                        stopStream();
+                        setError({
+                            title: 'Connection Timeout',
+                            message: 'The server took too long to respond',
+                            suggestion: 'The server might be under heavy load. Please try again.',
+                            recoverable: true
+                        });
+                    }
+                }, CONNECTION_TIMEOUT);
+
+                try {
+                    // Use fetch with POST method and JSON payload
+                    const response = await fetch(`${API_BASE_URL}/analyze`, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                        },
+                        body: JSON.stringify({
+                            query: query,
+                            folder: './data'
+                        })
+                    });
+
+                    if (!response.ok) {
+                        throw new Error(`HTTP error! status: ${response.status}`);
+                    }
+
+                    if (!response.body) {
+                        throw new Error('Response body is not readable');
+                    }
+
+                    // Get reader for streaming
+                    const reader = response.body.getReader();
+                    const decoder = new TextDecoder();
+                    
+                    // Create EventSource-like object for compatibility
+                    const mockEventSource = {
+                        readyState: 1,
+                        close: () => {
+                            try {
+                                reader.cancel();
+                            } catch (e) {
+                                console.log('Reader already closed');
+                            }
+                        }
+                    };
+                    eventSourceRef.current = mockEventSource;
+
+                    // Connection established
+                    clearTimeout(connectionTimeoutRef.current);
+                    setConnectionStatus('connected');
+                    addStatusLog("✅ Connection established", 'success');
+                    setRetryCount(0);
+                    
+                    // Start heartbeat
+                    heartbeatRef.current = setInterval(() => {
+                        if (mockEventSource.readyState !== 1) {
+                            clearInterval(heartbeatRef.current);
+                            setConnectionStatus('disconnected');
+                        }
+                    }, HEARTBEAT_INTERVAL);
+
+                    // Process stream
+                    let buffer = '';
+                    
+                    while (true) {
+                        const { done, value } = await reader.read();
+                        
+                        if (done) {
+                            break;
+                        }
+                        
+                        clearTimeout(connectionTimeoutRef.current);
+                        buffer += decoder.decode(value, { stream: true });
+                        
+                        // Process complete lines
+                        const lines = buffer.split('\n');
+                        buffer = lines.pop() || '';
+                        
+                        for (const line of lines) {
+                            if (!line.trim() || line.startsWith(':')) continue;
+                            
+                            // Parse SSE format
+                            if (line.startsWith('data: ')) {
+                                const jsonData = line.substring(6);
+                                
+                                try {
+                                    const payload = JSON.parse(jsonData);
+                                    const { type, content, correlation_id } = payload;
+
+                                    if (correlation_id) {
+                                        setCorrelationId(correlation_id);
+                                    }
+
+                                    switch (type) {
+                                        case 'status':
+                                            addStatusLog(content.message, 'info');
+                                            setProgress(content.progress || 0);
+                                            setCurrentStep(content.step || 0);
+                                            break;
+                                        
+                                        case 'insight':
+                                            if (content.title && content.description) {
+                                                setInsights(prev => [...prev, content]);
+                                                addStatusLog(`📊 Insight generated: ${content.title}`, 'success');
+                                            }
+                                            break;
+                                        
+                                        case 'error':
+                                            addStatusLog(`❌ ${content.message}`, 'error');
+                                            setError({
+                                                title: 'Analysis Error',
+                                                message: content.message,
+                                                suggestion: content.suggestion,
+                                                correlation_id: content.correlation_id,
+                                                recoverable: content.recoverable !== false
+                                            });
+                                            setLoading(false);
+                                            setConnectionStatus('error');
+                                            mockEventSource.close();
+                                            return;
+                                        
+                                        case 'complete':
+                                            addStatusLog("✅ Analysis complete!", 'success');
+                                            addToast(`Analysis completed! Generated ${content.total_insights} insights in ${content.execution_time_seconds}s`, 'success');
+                                            setIsComplete(true);
+                                            setLoading(false);
+                                            setProgress(100);
+                                            setConnectionStatus('disconnected');
+                                            mockEventSource.close();
+                                            return;
+                                        
+                                        default:
+                                            console.log('Unknown event type:', type);
+                                    }
+                                } catch (err) {
+                                    console.error('Error parsing event:', err);
+                                    addStatusLog("⚠️ Error parsing server response", 'warning');
+                                }
+                            }
+                        }
+                    }
+
+                } catch (err) {
+                    console.error('Stream error:', err);
+                    clearTimeout(connectionTimeoutRef.current);
+                    clearInterval(heartbeatRef.current);
+                    setLoading(false);
+                    setConnectionStatus('error');
+                    
+                    // Retry logic
+                    if (retryCount < MAX_RETRIES) {
+                        const delay = RETRY_DELAYS[retryCount] || RETRY_DELAYS[RETRY_DELAYS.length - 1];
+                        addStatusLog(`⚠️ Connection lost. Retrying in ${delay/1000}s... (${retryCount + 1}/${MAX_RETRIES})`, 'warning');
+                        addToast(`Retrying connection... (${retryCount + 1}/${MAX_RETRIES})`, 'warning');
+                        setRetryCount(prev => prev + 1);
+                        setTimeout(() => startStream(), delay);
+                    } else {
+                        addStatusLog("❌ Connection failed after multiple retries", 'error');
+                        setError({
+                            title: 'Connection Failed',
+                            message: err.message || 'Unable to establish connection to the server',
+                            suggestion: 'Please check if the FastAPI server is running and try again.',
+                            recoverable: true
+                        });
+                    }
+                }
+            }, [query, retryCount, loading, addStatusLog, addToast, checkHealth]);
+
+            // Stop stream
+            const stopStream = useCallback(() => {
+                if (eventSourceRef.current) {
+                    eventSourceRef.current.close();
+                    clearInterval(heartbeatRef.current);
+                    clearTimeout(connectionTimeoutRef.current);
+                    setLoading(false);
+                    setConnectionStatus('disconnected');
+                    addStatusLog("🛑 Stream stopped by user", 'warning');
+                    addToast('Analysis stopped', 'info');
+                }
+            }, [addStatusLog, addToast]);
+
+            // Retry handler
+            const handleRetry = useCallback(() => {
+                setError(null);
+                setRetryCount(0);
+                startStream();
+            }, [startStream]);
+
+            // Export insight
+            const exportInsight = useCallback((insight) => {
+                const dataStr = JSON.stringify(insight, null, 2);
+                const dataBlob = new Blob([dataStr], { type: 'application/json' });
+                const url = URL.createObjectURL(dataBlob);
+                const link = document.createElement('a');
+                link.href = url;
+                link.download = `insight-${Date.now()}.json`;
+                document.body.appendChild(link);
+                link.click();
+                document.body.removeChild(link);
+                URL.revokeObjectURL(url);
+                addToast('Insight exported successfully', 'success');
+            }, [addToast]);
+
+            // Clear all data
+            const clearAll = useCallback(() => {
+                if (window.confirm('Are you sure you want to clear all insights and logs?')) {
+                    setInsights([]);
+                    setStatusLog([]);
+                    setProgress(0);
+                    setCurrentStep(0);
+                    setIsComplete(false);
+                    addToast('All data cleared', 'info');
+                }
+            }, [addToast]);
+
+            return (
+                <div className={`min-h-screen ${darkMode ? 'dark bg-gray-900' : 'bg-gray-50'} transition-colors duration-200`}>
+                    <div className="max-w-6xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6">
+                        {/* Header */}
+                        <header className={`${
+                            darkMode ? 'border-gray-700' : 'border-gray-200'
+                        } border-b pb-4`}>
+                            <div className="flex items-center justify-between flex-wrap gap-4">
+                                <div>
+                                    <h1 className={`text-3xl sm:text-4xl font-bold ${
+                                        darkMode ? 'text-gray-100' : 'text-gray-800'
+                                    } mb-2`}>
+                                        🔍 AI-Powered Internal Audit Analytics
+                                    </h1>
+                                    <p className={`${
+                                        darkMode ? 'text-gray-400' : 'text-gray-500'
+                                    } text-sm sm:text-base`}>
+                                        Enterprise audit findings with risk assessment and compliance tracking • v2.0.0
+                                    </p>
+                                </div>
+                                <div className="flex items-center gap-3">
+                                    <ConnectionStatus status={connectionStatus} darkMode={darkMode} />
+                                    <button
+                                        onClick={toggleDarkMode}
+                                        className={`p-2 rounded-lg transition-colors ${
+                                            darkMode ? 'bg-gray-800 text-yellow-400 hover:bg-gray-700' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                        }`}
+                                        title="Toggle dark mode"
+                                    >
+                                        {darkMode ? '☀️' : '🌙'}
+                                    </button>
+                                    {insights.length > 0 && (
+                                        <button
+                                            onClick={clearAll}
+                                            className={`p-2 rounded-lg transition-colors ${
+                                                darkMode ? 'bg-gray-800 text-gray-300 hover:bg-gray-700' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                            }`}
+                                            title="Clear all"
+                                        >
+                                            🗑️
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+                        </header>
+                        
+                        {/* Query Input */}
+                        <div className={`${
+                            darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
+                        } p-6 rounded-lg shadow-md border`}>
+                            <label className={`block text-sm font-semibold ${
+                                darkMode ? 'text-gray-200' : 'text-gray-700'
+                            } mb-2`}>
+                                Internal Audit Query
+                            </label>
+                            <div className="flex gap-2">
+                                <input 
+                                    value={query} 
+                                    onChange={(e) => setQuery(e.target.value)}
+                                    disabled={loading}
+                                    className={`flex-1 p-3 border rounded-lg shadow-sm focus:ring-2 focus:ring-blue-500 outline-none transition-colors ${
+                                        darkMode 
+                                            ? 'bg-gray-700 border-gray-600 text-gray-100 placeholder-gray-400 disabled:bg-gray-800' 
+                                            : 'bg-white border-gray-300 text-gray-900 disabled:bg-gray-100'
+                                    } disabled:cursor-not-allowed`}
+                                    placeholder="e.g., Identify unauthorized expense approvals over $5,000 in Q4"
+                                    onKeyPress={(e) => e.key === 'Enter' && !loading && startStream()}
+                                />
+                                <button 
+                                    onClick={loading ? stopStream : startStream}
+                                    disabled={!query.trim()}
+                                    className={`px-6 py-2 rounded-lg font-medium transition-all disabled:opacity-50 disabled:cursor-not-allowed ${
+                                        loading 
+                                            ? 'bg-red-600 hover:bg-red-700 text-white' 
+                                            : 'bg-gradient-to-r from-blue-600 to-purple-600 hover:from-blue-700 hover:to-purple-700 text-white shadow-lg'
+                                    }`}
+                                >
+                                    {loading ? "⏹ Stop" : "🔍 Audit"}
+                                </button>
+                            </div>
+                            <p className={`text-xs ${
+                                darkMode ? 'text-gray-400' : 'text-gray-500'
+                            } mt-2`}>
+                                💡 Tip: Ask about compliance violations, control weaknesses, fraud indicators, segregation of duties, or policy exceptions.
+                            </p>
+                        </div>
+
+                        {/* Progress Section */}
+                        {(loading || isComplete) && (
+                            <div className={`${
+                                darkMode ? 'bg-gray-800 border-gray-700' : 'bg-white border-gray-200'
+                            } p-6 rounded-lg shadow-md border`}>
+                                <div className="flex items-center justify-between mb-3">
+                                    <div className="flex items-center gap-3">
+                                        <div className={`w-3 h-3 rounded-full ${
+                                            loading ? 'bg-yellow-400 animate-pulse' : 'bg-green-500'
+                                        }`} />
+                                        <span className={`font-semibold ${
+                                            darkMode ? 'text-gray-200' : 'text-gray-700'
+                                        }`}>
+                                            {loading ? `Step ${currentStep}/7 - Processing...` : 'Complete ✓'}
+                                        </span>
+                                    </div>
+                                    <span className={`text-sm ${
+                                        darkMode ? 'text-gray-400' : 'text-gray-500'
+                                    }`}>
+                                        {progress}%
+                                    </span>
+                                </div>
+                                <ProgressBar progress={progress} darkMode={darkMode} />
+                                {correlationId && (
+                                    <p className={`text-xs ${
+                                        darkMode ? 'text-gray-500' : 'text-gray-400'
+                                    } mt-2`}>
+                                        Request ID: {correlationId}
+                                    </p>
+                                )}
+                            </div>
+                        )}
+
+                        {/* Status Log */}
+                        {statusLog.length > 0 && (
+                            <div className={`${
+                                darkMode ? 'bg-gray-900 border-gray-800' : 'bg-gray-900 border-gray-800'
+                            } rounded-lg shadow-md p-4 max-h-48 overflow-y-auto border`}>
+                                <div className="font-mono text-sm space-y-1">
+                                    {statusLog.map((log, i) => (
+                                        <div key={i} className={`flex gap-2 ${
+                                            log.type === 'error' ? 'text-red-400' :
+                                            log.type === 'success' ? 'text-green-400' :
+                                            log.type === 'warning' ? 'text-yellow-400' :
+                                            'text-gray-300'
+                                        }`}>
+                                            <span className="text-gray-500">[{log.timestamp}]</span>
+                                            <span>{log.message}</span>
+                                        </div>
+                                    ))}
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Insights Display */}
+                        <div className="space-y-4">
+                            {insights.length > 0 ? (
+                                <>
+                                    <div className="flex items-center justify-between">
+                                        <h2 className={`text-2xl font-bold ${
+                                            darkMode ? 'text-gray-100' : 'text-gray-800'
+                                        } flex items-center gap-2`}>
+                                            <span>📋</span>
+                                            <span>Audit Findings ({insights.length})</span>
+                                        </h2>
+                                        <button
+                                            onClick={() => {
+                                                const allInsights = JSON.stringify(insights, null, 2);
+                                                const blob = new Blob([allInsights], { type: 'application/json' });
+                                                const url = URL.createObjectURL(blob);
+                                                const link = document.createElement('a');
+                                                link.href = url;
+                                                link.download = `audit-findings-${Date.now()}.json`;
+                                                document.body.appendChild(link);
+                                                link.click();
+                                                document.body.removeChild(link);
+                                                URL.revokeObjectURL(url);
+                                                addToast('Audit findings exported', 'success');
+                                            }}
+                                            className={`text-sm px-4 py-2 rounded-lg transition-colors ${
+                                                darkMode ? 'bg-gray-700 text-gray-200 hover:bg-gray-600' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+                                            }`}
+                                        >
+                                            📥 Export Report
+                                        </button>
+                                    </div>
+                                    {insights.map((insight, index) => (
+                                        <InsightCard 
+                                            key={index} 
+                                            insight={insight} 
+                                            index={index}
+                                            darkMode={darkMode}
+                                            onExport={exportInsight}
+                                        />
+                                    ))}
+                                    <div ref={insightsEndRef} />
+                                </>
+                            ) : (
+                                !loading && (
+                                    <div className={`h-64 flex flex-col items-center justify-center border-2 border-dashed rounded-lg ${
+                                        darkMode 
+                                            ? 'text-gray-600 bg-gray-800 border-gray-700' 
+                                            : 'text-gray-400 bg-white border-gray-300'
+                                    }`}>
+                                        <div className="text-6xl mb-4">🔍</div>
+                                        <div className="text-lg font-medium">No audit findings yet</div>
+                                        <div className="text-sm">Enter an audit query to start analysis</div>
+                                    </div>
+                                )
+                            )}
+                        </div>
+
+                        {/* Footer */}
+                        <div className={`text-center text-sm ${
+                            darkMode ? 'text-gray-500 border-gray-700' : 'text-gray-500 border-gray-200'
+                        } pt-8 border-t`}>
+                            <p>AI-Powered Internal Audit Analytics • Agno Workflow • FastAPI • React + Recharts</p>
+                            <p className="mt-1">
+                                Enterprise Audit Edition v2.0.0 • 
+                                <a 
+                                    href={`${API_BASE_URL}/docs`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className={`ml-1 hover:underline ${
+                                        darkMode ? 'text-blue-400' : 'text-blue-600'
+                                    }`}
+                                >
+                                    API Docs
+                                </a>
+                            </p>
+                        </div>
+                    </div>
+
+                    {/* Toast Notifications */}
+                    <ToastContainer toasts={toasts} removeToast={removeToast} />
+
+                    {/* Error Dialog */}
+                    <ErrorDialog 
+                        error={error} 
+                        onClose={() => setError(null)} 
+                        onRetry={handleRetry}
+                        darkMode={darkMode}
+                    />
+
+                    {/* CSS Animations */}
+                    <style>{`
+                        @keyframes fadeIn {
+                            from { opacity: 0; transform: translateY(10px); }
+                            to { opacity: 1; transform: translateY(0); }
+                        }
+                        @keyframes slideIn {
+                            from { transform: translateX(100%); opacity: 0; }
+                            to { transform: translateX(0); opacity: 1; }
+                        }
+                        .animate-fadeIn {
+                            animation: fadeIn 0.5s ease-out;
+                        }
+                        .animate-slideIn {
+                            animation: slideIn 0.3s ease-out;
+                        }
+                        
+                        /* Scrollbar styling */
+                        ::-webkit-scrollbar {
+                            width: 8px;
+                            height: 8px;
+                        }
+                        ::-webkit-scrollbar-track {
+                            background: ${darkMode ? '#1f2937' : '#f3f4f6'};
+                        }
+                        ::-webkit-scrollbar-thumb {
+                            background: ${darkMode ? '#4b5563' : '#9ca3af'};
+                            border-radius: 4px;
+                        }
+                        ::-webkit-scrollbar-thumb:hover {
+                            background: ${darkMode ? '#6b7280' : '#6b7280'};
+                        }
+                    `}</style>
+                </div>
+            );
+        }
+
+        // Render app
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
