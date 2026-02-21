@@ -58,9 +58,9 @@ class Settings(BaseSettings):
 
     # Nested Models
     db: DatabaseSettings = DatabaseSettings()
-    azure: AzureSettings = AzureSettings()
+    # azure: AzureSettings = AzureSettings()
     # openai: OpenAISettings = OpenAISettings()
-    openrouter: OpenRouterSettings = OpenRouterSettings()
+    # openrouter: OpenRouterSettings = OpenRouterSettings()
     azure_openai: AzureOpenAISettings = AzureOpenAISettings()
 
     model_config = SettingsConfigDict(

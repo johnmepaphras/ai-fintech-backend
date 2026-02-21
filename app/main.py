@@ -92,7 +92,7 @@ try:
         azure_endpoint=settings.azure_openai.endpoint,
     )
 
-    logger.info("model_initialized", model_id=settings.openrouter.model)
+    logger.info("model_initialized", model_id=settings.azure_openai.deployment)
 except Exception as e:
     logger.error("model_initialization_failed", error=str(e))
     # Allow app to start but operations will fail gracefully
@@ -207,8 +207,8 @@ if __name__ == "__main__":
     import uvicorn
     uvicorn.run(
         "main:app", 
-        host="0.0.0.0", 
-        port=settings.port, 
-        log_level="info", 
+        host="0.0.0.0",
+        port=settings.port,
+        log_level="debug",
         reload=True
     )

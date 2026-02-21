@@ -8,6 +8,13 @@ from typing import Dict, Any, List, Optional, AsyncGenerator
 import pandas as pd
 import structlog
 
+import math
+import uuid
+from decimal import Decimal
+from datetime import date, datetime, timedelta
+from enum import Enum
+import numpy as np
+
 from agno.workflow import Workflow
 from agno.agent import Agent
 # from agno.models.openai import OpenAIChat
@@ -336,6 +343,50 @@ class DataValidator:
         return True, None
     
     @staticmethod
+    def _sanitize_key(key: Any) -> Union[str, int, float, bool, None]:
+        """
+        Coerce a dict key into a JSON-legal type.
+        JSON only allows str, int, float, bool, or None as keys.
+        """
+        if key is None:
+            return None
+        if isinstance(key, bool):          # before int — bool is subclass of int
+            return key
+        if isinstance(key, (int, float)):
+            return key
+        if isinstance(key, str):
+            return key
+        # datetime family → ISO string key
+        if isinstance(key, pd.Timestamp):
+            return key.isoformat() if not pd.isnull(key) else "null"
+        if isinstance(key, datetime):
+            return key.isoformat()
+        if isinstance(key, date):
+            return key.isoformat()
+        if isinstance(key, time):
+            return key.isoformat()
+        # timedelta family → string key
+        if isinstance(key, (pd.Timedelta, timedelta)):
+            return str(key)
+        # numpy scalars
+        if isinstance(key, np.integer):
+            return int(key)
+        if isinstance(key, np.floating):
+            return float(key)
+        if isinstance(key, np.bool_):
+            return bool(key)
+        if isinstance(key, np.datetime64):
+            ts = pd.Timestamp(key)
+            return ts.isoformat() if not pd.isnull(ts) else "null"
+        # UUID, Enum, anything else → str
+        if isinstance(key, uuid.UUID):
+            return str(key)
+        if isinstance(key, Enum):
+            return DataValidator._sanitize_key(key.value)
+        # final fallback
+        return str(key)
+
+    @staticmethod
     def sanitize_data_for_json(data: Any) -> Any:
         """
         Sanitize data for JSON serialization.
@@ -343,7 +394,8 @@ class DataValidator:
         Handles NaN, Infinity, and other non-JSON-serializable values.
         """
         if isinstance(data, dict):
-            return {k: DataValidator.sanitize_data_for_json(v) for k, v in data.items()}
+                return { DataValidator._sanitize_key(k): DataValidator.sanitize_data_for_json(v)
+        for k, v in data.items() }
         elif isinstance(data, list):
             return [DataValidator.sanitize_data_for_json(item) for item in data]
         elif isinstance(data, float):
@@ -355,7 +407,6 @@ class DataValidator:
         elif hasattr(data, 'item'):  # NumPy scalar
             return data.item()
         return data
-
 
 # ============================================================
 # ENHANCED STREAMING WORKFLOW
@@ -494,38 +545,207 @@ class EnterpriseStreamingWorkflow(Workflow):
         }
         return f"data: {json.dumps(event_payload)}\n\n"
     
+
+
     def _get_detailed_schema(self, dfs: Dict[str, pd.DataFrame]) -> str:
         """
         Generate comprehensive schema context for all dataframes.
-        
+
         Args:
             dfs: Dictionary of DataFrames
-        
+
         Returns:
             Formatted schema description
         """
         context = "Available Dataframes:\n"
+
         for name, df in dfs.items():
             # Basic info
             context += f"\n{name}:\n"
             context += f"  - Rows: {len(df)}\n"
             context += f"  - Columns: {df.columns.tolist()}\n"
-            
-            # Data types
+
+            df = df.copy()
+
+            # ── Datetime auto-detection on object columns ──────────────────
+            for col in df.select_dtypes(include=["object"]).columns:
+                raw = df[col]
+
+                # Skip columns that are clearly not dates:
+                #   • Entirely null / empty
+                #   • Pure numeric strings (e.g. period codes like "202505")
+                #   • High ratio of placeholder-like values ("-", "XX", "N/A", etc.)
+                non_null = raw.dropna()
+                if non_null.empty:
+                    continue
+
+                PLACEHOLDERS = {"-", "xx", "n/a", "na", "none", "null", ""}
+                placeholder_ratio = (
+                    non_null.str.strip().str.lower().isin(PLACEHOLDERS).sum()
+                    / len(non_null)
+                )
+                if placeholder_ratio > 0.5:
+                    continue
+
+                # Skip if all non-placeholder values are purely numeric
+                # (avoids treating period codes like 202505 as dates)
+                non_placeholder = non_null[
+                    ~non_null.str.strip().str.lower().isin(PLACEHOLDERS)
+                ]
+                if non_placeholder.str.fullmatch(r"\d+(\.\d+)?").all():
+                    continue
+
+                # Try dayfirst (DD-MM-YYYY) first, then month-first as fallback
+                parsed = None
+                for dayfirst in (True, False):
+                    try:
+                        candidate = pd.to_datetime(
+                            raw,
+                            dayfirst=dayfirst,
+                            errors="coerce",
+                            format=None,        # let pandas infer
+                        )
+                        success_ratio = (
+                            candidate.notna().sum() / max(non_null.count(), 1)
+                        )
+                        if success_ratio >= 0.8:
+                            parsed = candidate
+                            break           # prefer dayfirst match
+                    except Exception:
+                        continue
+
+                if parsed is not None:
+                    df[col] = parsed
+
+            # ── Categorise columns by resolved dtype ───────────────────────
+            numeric_cols     = df.select_dtypes(include=["number"]).columns.tolist()
+            datetime_cols    = df.select_dtypes(include=["datetime", "datetimetz"]).columns.tolist()
+            bool_cols        = df.select_dtypes(include=["bool"]).columns.tolist()
+            categorical_cols = df.select_dtypes(include=["category"]).columns.tolist()
+            timedelta_cols   = df.select_dtypes(include=["timedelta"]).columns.tolist()
+            text_cols        = df.select_dtypes(include=["object"]).columns.tolist()
+
+            # Data types map
             dtypes = {col: str(dtype) for col, dtype in df.dtypes.items()}
             context += f"  - Types: {dtypes}\n"
-            
-            # Sample data (sanitized for JSON)
-            sample = df.head(2).to_dict(orient='records')
-            sample = self.validator.sanitize_data_for_json(sample)
-            context += f"  - Sample: {json.dumps(sample, indent=2)}\n"
-            
-            # Null count
+
+            # ── Numeric stats ──────────────────────────────────────────────
+            if numeric_cols:
+                stats = (
+                    df[numeric_cols]
+                    .agg(["min", "max", "mean", "median", "std"])
+                    .round(4)
+                    .to_dict()
+                )
+                context += "  - Numeric stats:\n"
+                for col, s in stats.items():
+                    context += (
+                        f"    • {col}: min={s.get('min')}, max={s.get('max')}, "
+                        f"mean={s.get('mean')}, median={s.get('median')}, "
+                        f"std={s.get('std')}\n"
+                    )
+
+            # ── Datetime stats ─────────────────────────────────────────────
+            if datetime_cols:
+                context += "  - Datetime columns:\n"
+                for col in datetime_cols:
+                    col_s = df[col].dropna()
+                    if not col_s.empty:
+                        context += (
+                            f"    • {col}: min={col_s.min()}, max={col_s.max()}, "
+                            f"range={col_s.max() - col_s.min()}, "
+                            f"has_tz={col_s.dt.tz is not None}\n"
+                        )
+                    else:
+                        context += f"    • {col}: all null\n"
+
+            # ── Timedelta stats ────────────────────────────────────────────
+            if timedelta_cols:
+                context += "  - Timedelta columns:\n"
+                for col in timedelta_cols:
+                    col_s = df[col].dropna()
+                    if not col_s.empty:
+                        context += (
+                            f"    • {col}: min={col_s.min()}, max={col_s.max()}, "
+                            f"mean={col_s.mean()}\n"
+                        )
+
+            # ── Boolean stats ──────────────────────────────────────────────
+            if bool_cols:
+                context += "  - Boolean columns:\n"
+                for col in bool_cols:
+                    vc = df[col].value_counts(dropna=False).to_dict()
+                    context += f"    • {col}: {vc}\n"
+
+            # ── Categorical / low-cardinality text ─────────────────────────
+            low_cardinality_text  = [c for c in text_cols if df[c].nunique() <= 20]
+            high_cardinality_text = [c for c in text_cols if df[c].nunique() > 20]
+
+            if categorical_cols or low_cardinality_text:
+                context += "  - Categorical / low-cardinality columns:\n"
+                for col in categorical_cols + low_cardinality_text:
+                    uniq = df[col].dropna().unique().tolist()
+                    context += f"    • {col} ({df[col].nunique()} unique): {uniq}\n"
+
+            if high_cardinality_text:
+                context += "  - High-cardinality text columns:\n"
+                for col in high_cardinality_text:
+                    context += (
+                        f"    • {col}: {df[col].nunique()} unique values, "
+                        f"sample={df[col].dropna().head(3).tolist()}\n"
+                    )
+
+            # ── Sample rows ────────────────────────────────────────────────
+            sample = df.head(2).copy()
+            for col in sample.select_dtypes(include=["datetime", "datetimetz"]).columns:
+                sample[col] = sample[col].dt.strftime("%Y-%m-%dT%H:%M:%S%z")
+            for col in sample.select_dtypes(include=["timedelta"]).columns:
+                sample[col] = sample[col].astype(str)
+
+            sample_records = sample.to_dict(orient="records")
+            sample_records = self.validator.sanitize_data_for_json(sample_records)
+            context += f"  - Sample: {json.dumps(sample_records, indent=2)}\n"
+
+            # ── Null counts ────────────────────────────────────────────────
             null_counts = df.isnull().sum()
             if null_counts.any():
                 context += f"  - Null values: {null_counts[null_counts > 0].to_dict()}\n"
-        
+
         return context
+
+
+    # def _get_detailed_schema(self, dfs: Dict[str, pd.DataFrame]) -> str:
+    #     """
+    #     Generate comprehensive schema context for all dataframes.
+        
+    #     Args:
+    #         dfs: Dictionary of DataFrames
+        
+    #     Returns:
+    #         Formatted schema description
+    #     """
+    #     context = "Available Dataframes:\n"
+    #     for name, df in dfs.items():
+    #         # Basic info
+    #         context += f"\n{name}:\n"
+    #         context += f"  - Rows: {len(df)}\n"
+    #         context += f"  - Columns: {df.columns.tolist()}\n"
+            
+    #         # Data types
+    #         dtypes = {col: str(dtype) for col, dtype in df.dtypes.items()}
+    #         context += f"  - Types: {dtypes}\n"
+            
+    #         # Sample data (sanitized for JSON)
+    #         sample = df.head(2).to_dict(orient='records')
+    #         sample = self.validator.sanitize_data_for_json(sample)
+    #         context += f"  - Sample: {json.dumps(sample, indent=2)}\n"
+            
+    #         # Null count
+    #         null_counts = df.isnull().sum()
+    #         if null_counts.any():
+    #             context += f"  - Null values: {null_counts[null_counts > 0].to_dict()}\n"
+        
+    #     return context
     
     @retry_with_backoff(max_retries=2)
     def _call_llm_with_retry(self, agent: Agent, prompt: str) -> Any:
