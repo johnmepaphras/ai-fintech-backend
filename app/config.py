@@ -27,6 +27,11 @@ class AzureSettings(BaseSettings):
     key_vault_uri: HttpUrl = Field(..., validation_alias="AZURE_KEY_VAULT_URI")
     key_vault_name: str = Field(..., validation_alias="AZURE_KEY_VAULT_NAME")
 
+class AzureOpenAISettings(BaseSettings):
+    api_key: str = Field(..., validation_alias='AZURE_OPENAI_API_KEY')
+    endpoint: str = Field(..., validation_alias='AZURE_OPENAI_ENDPOINT')
+    deployment: str = Field(..., validation_alias='AZURE_DEPLOYMENT')
+
 class OpenAISettings(BaseSettings):
     api_version: str = Field("2023-05-15", validation_alias="OPENAI_API_VERSION")
     endpoint: HttpUrl = Field(..., validation_alias="AZURE_OPENAI_ENDPOINT")
@@ -48,14 +53,15 @@ class OpenRouterSettings(BaseSettings):
 class Settings(BaseSettings):
     # App General
     host: str = "0.0.0.0"
-    port: int = 8000
+    port: int = Field(..., validation_alias="PORT")
     environment: Literal["dev", "prod"] = "dev"
 
     # Nested Models
     db: DatabaseSettings = DatabaseSettings()
     azure: AzureSettings = AzureSettings()
-    openai: OpenAISettings = OpenAISettings()
+    # openai: OpenAISettings = OpenAISettings()
     openrouter: OpenRouterSettings = OpenRouterSettings()
+    azure_openai: AzureOpenAISettings = AzureOpenAISettings()
 
     model_config = SettingsConfigDict(
         env_file=ENV_PATH,
@@ -64,16 +70,16 @@ class Settings(BaseSettings):
         extra='ignore',
     )
 
-    @classmethod
-    def settings_customise_sources(
-        cls,
-        settings_cls: Type[BaseSettings],
-        init_settings: PydanticBaseSettingsSource,
-        env_settings: PydanticBaseSettingsSource,
-        dotenv_settings: PydanticBaseSettingsSource,
-        file_secret_settings: PydanticBaseSettingsSource,
-    ) -> Tuple[PydanticBaseSettingsSource, ...]:
-        # We place dotenv_settings FIRST so it overrides system env_settings
-        return dotenv_settings, env_settings, init_settings
+    # @classmethod
+    # def settings_customise_sources(
+    #     cls,
+    #     settings_cls: Type[BaseSettings],
+    #     init_settings: PydanticBaseSettingsSource,
+    #     env_settings: PydanticBaseSettingsSource,
+    #     dotenv_settings: PydanticBaseSettingsSource,
+    #     file_secret_settings: PydanticBaseSettingsSource,
+    # ) -> Tuple[PydanticBaseSettingsSource, ...]:
+    #     # We place dotenv_settings FIRST so it overrides system env_settings
+    #     return dotenv_settings, env_settings, init_settings
 
 settings = Settings()
