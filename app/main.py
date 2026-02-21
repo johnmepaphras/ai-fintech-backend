@@ -22,7 +22,7 @@ from agno.models.azure import AzureOpenAI
 from app.config import settings
 from app.models.health_response import HealthResponse
 from app.services.ia_circuit_state import llm_circuit_breaker
-from app.routes import internal_audit
+from app.routes import internal_audit, retail
 
 logger = structlog.get_logger()
 
@@ -51,6 +51,7 @@ app.add_middleware(
 )
 
 app.include_router(internal_audit.router)
+app.include_router(retail.router)
 
 
 # ============================================================
