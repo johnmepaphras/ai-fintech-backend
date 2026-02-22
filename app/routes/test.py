@@ -13,6 +13,8 @@ from slowapi.util import get_remote_address
 from app.services.retail import RetailStreamingWorkflow
 from app.services.test import build_graph
 
+# from app.services.test_2 import build_graph_complete_analysis
+
 logger = structlog.get_logger()
 
 # Initialize the limiter (usually passed from your main app)
@@ -21,6 +23,8 @@ router = APIRouter()
 
 class RetailRequest(BaseModel):
     query: str = Field(..., min_length=5, max_length=1000)
+
+
 
 
 @router.post("/analyze-test")
@@ -52,12 +56,16 @@ async def analyze_stream(
     # Contrsuct the SQL inputs
 
     graph = build_graph()
-    config: RunnableConfig = {"configurable": {"thread_id": "2"}}
+    # graph = build_graph_complete_analysis()
+    config: RunnableConfig = {"configurable": {"thread_id": "4"}}
 
-    state = graph.invoke({'messages': data.query}, config)
+    from app.routes.test_2 import initial_state
+
+    initial_state['messages'] = data.query
+    state = graph.invoke(initial_state, config)
     print(state)
 
-    return { 'for_now':'ok'}
+    return #{ 'analysis_desc': state['analysis_desc'] }
 
     # Return streaming response
     # return StreamingResponse(

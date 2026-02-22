@@ -40,6 +40,7 @@ class State(MessagesState):
     sql_query: str
     is_valid: bool = False
     is_safe: bool = False
+    analysis_desc: str = None
     tables: dict
     charts: dict
     status: str
@@ -273,17 +274,32 @@ def execute_sql(state: State):
             "error": str(e.__dict__.get('orig', e))
         }
 
-def post_processor(sql_query: str):
+def post_processor(state: State):
     # data: dict, user_query: str
     # generate tables
+    user_query = state['user_query']
+    data = state['data']
+
+    prompt = f""" Give a user readable markdown description, and tables (if applicable) based on the user query and the data from SQL query:
+
+    USER QUERY: {user_query}
+
+    DATA: {data}
+
+    """
+
     tables_data = {}
 
     # generate charts
     charts_data = {}
 
-    user_message = ""
+    response = model.invoke(prompt)
 
-    return { 'tables': tables_data, 'charts': charts_data }
+    print(response.content)
+
+    analysis_desc = response.content
+
+    return { 'tables': tables_data, 'charts': charts_data, 'analysis_desc': analysis_desc }
 
 
 def build_graph():

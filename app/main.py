@@ -2,27 +2,27 @@
 Slikk AI FinTech
 """
 # lib imports
-from fastapi import FastAPI
-import structlog
 import time
 import uuid
 from datetime import datetime
 from enum import Enum
-from fastapi import HTTPException, Request, status
-from fastapi.responses import JSONResponse
-from fastapi.middleware.cors import CORSMiddleware
 
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
-from slowapi.errors import RateLimitExceeded
+import structlog
+
 # from agno.models.openai import OpenAIChat
 from agno.models.azure import AzureOpenAI
+from fastapi import FastAPI, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 
 # local imports
 from app.config import settings
 from app.models.health_response import HealthResponse
+from app.routes import internal_audit, retail, test, test_3
 from app.services.ia_circuit_state import llm_circuit_breaker
-from app.routes import internal_audit, retail, test
 
 logger = structlog.get_logger()
 
@@ -53,6 +53,7 @@ app.add_middleware(
 app.include_router(internal_audit.router)
 app.include_router(retail.router)
 app.include_router(test.router)
+app.include_router(test_3.router)
 
 
 # ============================================================
