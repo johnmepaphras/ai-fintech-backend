@@ -52,9 +52,9 @@ async def analyze_stream(
     # Contrsuct the SQL inputs
 
     graph = build_graph()
-    config: RunnableConfig = {"configurable": {"thread_id": "1"}}
+    config: RunnableConfig = {"configurable": {"thread_id": "2"}}
 
-    state = graph.invoke({'messages': "hi tell me a joke"}, config)
+    state = graph.invoke({'messages': data.query}, config)
     print(state)
 
     return { 'for_now':'ok'}
