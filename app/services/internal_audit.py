@@ -1,33 +1,29 @@
-import os
-import uuid
-import time
 import json
-from datetime import datetime
-from pydantic import BaseModel, Field, validator
-from typing import Dict, Any, List, Optional, AsyncGenerator
+import math
+import os
+import time
+import uuid
+from datetime import date, datetime, timedelta
+from decimal import Decimal
+from enum import Enum
+from typing import Any, AsyncGenerator, Dict, List, Optional
+
+import numpy as np
 import pandas as pd
 import structlog
-
-import math
-import uuid
-from decimal import Decimal
-from datetime import date, datetime, timedelta
-from enum import Enum
-import numpy as np
-
-from agno.workflow import Workflow
 from agno.agent import Agent
+
 # from agno.models.openai import OpenAIChat
 from agno.models.azure import AzureOpenAI
-
+from agno.workflow import Workflow
+from pydantic import BaseModel, Field, validator
 
 from app.config import settings
 from app.models.ia_audit_category import AuditCategory
 from app.models.ia_compliance_status import ComplianceStatus
 from app.models.ia_risk_level import RiskLevel
-from app.utils.retry_expo_backoff import MAX_RETRIES
 from app.services.ia_circuit_state import llm_circuit_breaker
-from app.utils.retry_expo_backoff import retry_with_backoff
+from app.utils.retry_expo_backoff import MAX_RETRIES, retry_with_backoff
 
 logger = structlog.get_logger()
 
@@ -291,7 +287,7 @@ class DataValidator:
         # Check for all-null columns
         null_columns = df.columns[df.isnull().all()].tolist()
         if null_columns:
-            logger.warning("all_null_columns_detected", columns=null_columns)
+            logger.warning("all_null_columns_detected %s", null_columns)
         
         return True, None
     

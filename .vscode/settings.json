@@ -1,0 +1,24 @@
+{
+    // Specifies the path to your Python interpreter
+    "python.defaultInterpreterPath": "${workspaceFolder}/.venv/bin/python", // Example using a virtual environment path
+
+    // Enables auto-import suggestions (requires Pylance)
+    "python.analysis.autoImportCompletions": true,
+
+    // Defines a default formatter for Python files
+    "[python]": {
+        "editor.defaultFormatter": "ms-python.black-formatter", // Example: using the Black extension
+        "editor.codeActionsOnSave": {
+            "source.organizeImports": "explicit"
+        }
+    },
+
+    // Example for setting the linter executable path if it's not in your PATH
+    // Note: linting/formatting settings have moved to tool-specific extensions
+    // "python.linting.flake8Path": "flake8",
+
+    // General editor settings
+    "editor.insertSpaces": true,
+    "editor.tabSize": 4,
+    "files.autoSave": "afterDelay"
+}
