@@ -4,6 +4,7 @@ import logging
 import operator
 import os
 from datetime import datetime
+from pprint import pprint
 from typing import (
     Annotated,
     Any,
@@ -26,6 +27,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.services.sql_data_serializer import serialize_sqlalchemy_result
 from app.services.test_2 import SQL_SYSTEM_PROMPT
 
 logger = logging.getLogger()
@@ -124,7 +126,7 @@ async def validate_sql(state: AgentState):
     model_with_tools = model.bind_tools([SQLValidation])
     messages = [
         SystemMessage(content=system_prompt),
-        HumanMessage(content=state["user_query"]),
+        HumanMessage(content=state["sql_query"]),
     ]
     response = model_with_tools.invoke(messages, tool_choice='required')
     data = response.tool_calls[0]['args']
@@ -156,17 +158,24 @@ def execute_sql(state: AgentState):
             # 2. 'params' prevents SQL injection for any driver
             result = connection.execute(text(query_str), params)
 
-            # 3. Handle SELECT queries (returns rows)  # ✅ fixed comment
-            if result.returns_rows:
-                # .mappings() returns RowMapping objects that behave like dicts
-                # This is the most compatible way across all SQL dialects
-                data = [dict(row) for row in result.mappings()]
-            else:
-                # Handle non-SELECT queries (INSERT/UPDATE/DELETE)  # ✅ moved here
-                data = {"row_count": result.rowcount, "message": "Command executed successfully"}
+            print('result = ', result)
+            print('result = ', result.cursor)
 
+            data_json = serialize_sqlalchemy_result(result)
+            pprint(data_json)
+
+            # # 3. Handle SELECT queries (returns rows)  # ✅ fixed comment
+            # if result.returns_rows:
+            #     # .mappings() returns RowMapping objects that behave like dicts
+            #     # This is the most compatible way across all SQL dialects
+            #     data = [dict(row) for row in result.mappings()]
+            # else:
+            #     # Handle non-SELECT queries (INSERT/UPDATE/DELETE)  # ✅ moved here
+            #     data = {"row_count": result.rowcount, "message": "Command executed successfully"}
+
+            print('data= ', data_json)
             return {
-                "sql_result": data,
+                "sql_result": data_json,
             }
     except SQLAlchemyError as e:
         # Log the full error for internal tracking
@@ -217,5 +226,3 @@ def create_graph():
 
     memory = InMemorySaver()
     return workflow.compile(checkpointer=memory) #, interrupt_before=["generate_sql"])
-
-

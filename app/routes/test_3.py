@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pprint import pprint
 
 from fastapi import APIRouter, FastAPI, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -34,10 +35,14 @@ async def chat_endpoint(request: QueryRequest):
         
         # Retrieve the state to show the user the identified scenario and plan
         current_state = await app_graph.aget_state(config)
+
+        pprint(current_state)
+
         return {
             "status": "waiting_for_confirmation",
             "scenario": current_state.values.get("scenario"),
             "plan": current_state.values.get("plan"),
+            "interpretation": current_state.values.get("interpretation"),
             "thread_id": request.thread_id
         }
     except Exception as e:
