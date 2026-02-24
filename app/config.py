@@ -1,7 +1,8 @@
-from dotenv import load_dotenv
 from pathlib import Path
 from typing import Literal
-from pydantic import Field, PostgresDsn, HttpUrl, SecretStr
+
+from dotenv import load_dotenv
+from pydantic import Field, HttpUrl, PostgresDsn, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Get the directory where config.py is, then get its parent (the project root)
@@ -50,6 +51,9 @@ class OpenRouterSettings(BaseSettings):
     base_url: str = Field(..., validation_alias="OPENROUTER_BASE_URL")
     api_key: str = Field(..., validation_alias="OPENROUTER_API_KEY")
 
+class GeminiSettings(BaseSettings):
+    api_key: str = Field(..., validation_alias="GOOGLE_API_KEY")
+
 class Settings(BaseSettings):
     # App General
     host: str = "0.0.0.0"
@@ -60,8 +64,9 @@ class Settings(BaseSettings):
     db: DatabaseSettings = DatabaseSettings()
     # azure: AzureSettings = AzureSettings()
     # openai: OpenAISettings = OpenAISettings()
-    # openrouter: OpenRouterSettings = OpenRouterSettings()
+    openrouter: OpenRouterSettings = OpenRouterSettings()
     azure_openai: AzureOpenAISettings = AzureOpenAISettings()
+    gemini: GeminiSettings = GeminiSettings()
 
     model_config = SettingsConfigDict(
         env_file=ENV_PATH,

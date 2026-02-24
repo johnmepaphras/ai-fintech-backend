@@ -62,7 +62,7 @@ async def analyze_stream(
             ):
                 # LangGraph 'updates' mode returns a dict: {node_name: {state_updates}}
                 # We stringify it for the SSE format
-                pprint('chunk= ', chunk)
+                logger.debug("graph_chunk", chunk=chunk)
                 data = json.dumps(chunk)
                 yield f"data: {data}\n\n"
                 
@@ -102,9 +102,7 @@ async def chat_endpoint(request: QueryRequest):
         # Retrieve the state to show the user the identified scenario and plan
         current_state = await app_graph.aget_state(config)
 
-        print('FINAL STATE')
-        print(30*'##')
-        pprint(current_state)
+        logger.info("final_state_reached")
 
         return {
             "status": "waiting_for_confirmation",

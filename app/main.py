@@ -23,6 +23,7 @@ from app.config import settings
 from app.models.health_response import HealthResponse
 from app.routes import internal_audit, retail_v2
 from app.services.circuit_state import llm_circuit_breaker
+from app.utils.executor import cpu_executor
 
 logger = structlog.get_logger()
 
@@ -52,6 +53,15 @@ app.add_middleware(
 
 app.include_router(internal_audit.router)
 app.include_router(retail_v2.router)
+
+@app.middleware("http")
+async def add_correlation_id(request: Request, call_next):
+    correlation_id = request.headers.get("X-Correlation-ID", str(uuid.uuid4()))
+    # Store correlation ID in context for logging
+    structlog.contextvars.bind_contextvars(correlation_id=correlation_id)
+    response = await call_next(request)
+    response.headers["X-Correlation-ID"] = correlation_id
+    return response
 
 
 # ============================================================
@@ -151,6 +161,14 @@ async def startup_event():
 async def shutdown_event():
     """Cleanup on application shutdown"""
     uptime = time.time() - app.state.start_time
+    
+    # Properly shutdown thread pool
+    cpu_executor.shutdown(wait=True)
+    
+    # For async database engine, it should be disposed
+    from app.services.retail_v2 import engine as retail_engine
+    await retail_engine.dispose()
+    
     logger.info("application_shutdown", uptime_seconds=uptime)
 
 

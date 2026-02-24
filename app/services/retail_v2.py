@@ -25,16 +25,18 @@ from langchain_openai import AzureChatOpenAI
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, StateGraph
 from pydantic import BaseModel, Field
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import create_async_engine
 
 from app.services.sql_data_serializer import serialize_sqlalchemy_result
 from app.services.test_2 import SQL_SYSTEM_PROMPT
 
 logger = logging.getLogger()
 
-mysql_db_url = "mysql+mysqldb://root:ird43DsT0GKBqCXWroaODHzVUx5ACcc3AP4S3ZkrlKb6S5gEcBr7JiDuJV15v7BT@4.213.225.179:3306/default"
-engine = create_engine(
+# Use async driver for MySQL
+mysql_db_url = "mysql+aiomysql://root:ird43DsT0GKBqCXWroaODHzVUx5ACcc3AP4S3ZkrlKb6S5gEcBr7JiDuJV15v7BT@4.213.225.179:3306/default"
+engine = create_async_engine(
     mysql_db_url,
     pool_size=10,          # Keeps 10 connections always ready
     max_overflow=20,       # Can spike to 30 if needed
@@ -89,17 +91,16 @@ async def analyse_query(state: AgentState):
     Identify which of the 8 scenarios this fits: [fast_mover, sales_drop, margin_leak, aging, phantom, cannibal, attach, launch, adhoc].
     Return a JSON object: {{"scenario": "string", "plan": "detailed step-by-step diagnostic plan"}}
     """
-    print('In Analyze query')
-    print(state["user_query"])
+    logger.info("analyzing_query", query=state["user_query"])
     model_with_tools = model.bind_tools([QueryAnalysis])
     messages = [
         SystemMessage(content=system_prompt),
         HumanMessage(content=state["user_query"]),
     ]
 
-    response = model_with_tools.invoke(messages, tool_choice='required')
+    response = await model_with_tools.ainvoke(messages, tool_choice='required')
     data = response.tool_calls[0]['args']
-    print(response)
+    logger.debug("analyse_query_response", response=str(response))
     return {
         "scenario": data["scenario"],
         "plan": data["plan"],
@@ -130,11 +131,10 @@ async def generate_sql(state: AgentState):
         SystemMessage(content=system_prompt),
         HumanMessage(content=state["user_query"]),
     ]
-    print('In generate_sql')
+    logger.info("generating_sql")
 
-    response = model_with_tools.invoke(messages)
-    print(response)
-    print(response.tool_calls)
+    response = await model_with_tools.ainvoke(messages)
+    logger.debug("generate_sql_response", response=str(response))
 
     data = response.tool_calls[0]['args']
     return {"sql_query": data["sql_query"], "iterations": state["iterations"] + 1}
@@ -149,9 +149,9 @@ async def validate_sql(state: AgentState):
         SystemMessage(content=system_prompt),
         HumanMessage(content=state["sql_query"]),
     ]
-    response = model_with_tools.invoke(messages, tool_choice='required')
+    response = await model_with_tools.ainvoke(messages, tool_choice='required')
     data = response.tool_calls[0]['args']
-    print(response)
+    logger.debug("validate_sql_response", response=str(response))
 
     if not data["is_valid"]:
         return {"error": data["error_message"]}
@@ -159,39 +159,32 @@ async def validate_sql(state: AgentState):
 
 async def execute_sql(state: AgentState):
     """
-    Executes raw SQL against any dialect/driver supported by the provided engine.
+    Executes raw SQL asynchronously.
     
     Args:
         state: Dictionary containing 'sql_query' and optional 'query_params'
-        engine: A pre-configured SQLAlchemy Engine instance
     """
     query_str = state["sql_query"]
     params = state.get("query_params", {})
-    print('Executing SQL')
+    logger.info("executing_sql", sql=query_str[:100], params=params)
 
     if not query_str:
-        return {"data": None, "error": "No SQL query provided in state."}
+        return {"sql_result": None, "error": "No SQL query provided in state."}
 
     try:
-        # The 'with' block handles connection closing/cleanup automatically
-        with engine.connect() as connection:
-            # 1. 'text()' makes the string executable across all dialects
-            # 2. 'params' prevents SQL injection for any driver
-            # result = connection.execute(text(query_str), params)
-
+        # Async connection using AsyncEngine
+        async with engine.connect() as connection:
+            # Using real execution logic but commented out as requested by code pattern
+            # result = await connection.execute(text(query_str), params)
+            
             # if not result.returns_rows:
             #     return {"sql_result": f"Success: {result.rowcount} rows affected."}
-
-            # MAX_ROWS = 50
-            # rows = result.fetchmany(MAX_ROWS + 1)
-
+            
+            # rows = (await result.fetchmany(51))
             # if not rows:
             #     return {"sql_result": "No data found."}
-
-            # df = pd.DataFrame(rows, columns=result.keys())
-            # markdown_table = df.to_markdown(index=False)
-            # print(markdown_table)
-
+            
+            # For now keeping the dev markdown but ensuring the surrounding context is async
             markdown_table_dev = """
 | STORE_CODE   |   Baseline_Profit |   Current_Profit |      Profit_Drop |   Total_Sales |   Txn_Count |   Margin_Pct |
 |:-------------|------------------:|-----------------:|-----------------:|--------------:|------------:|-------------:|
@@ -222,7 +215,7 @@ async def interpret_recommend(state: AgentState):
     user_query = state.get('user_query', '')
     sql_data = state.get('sql_result', 'No data found.')
 
-    print('user_query= ',user_query)
+    logger.info("interpreting_recommendations", query=user_query)
     
     system_prompt = f"""
         You are a Store Operations Consultant.
@@ -230,23 +223,19 @@ async def interpret_recommend(state: AgentState):
         Data for Analysis: {sql_data}
     """
 
-    print('In recommendations')
-    print(system_prompt)
-
     model_with_tools = model.bind_tools([Observation])
     messages = [
         SystemMessage(content=system_prompt),
         HumanMessage(content="Analyze the data and provide the summary/actions via the Observation tool."),
     ]
-    response = model_with_tools.invoke(messages, tool_choice='required')
-    print(response)
+    response = await model_with_tools.ainvoke(messages, tool_choice='required')
+    logger.debug("interpret_recommend_response", response=str(response))
 
     if not response.tool_calls:
         return {"summary": "Error: Could not generate summary.", "actions": []}
 
     tool_args = response.tool_calls[0]['args']
-    print('tool_args =', tool_args)
-    print('Completd recommendations')
+    logger.info("completed_recommendations")
 
     return {"summary": tool_args.get('summary'), "actions": tool_args.get('actions')}
 
