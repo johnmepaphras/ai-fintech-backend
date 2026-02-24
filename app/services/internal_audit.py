@@ -22,7 +22,7 @@ from app.config import settings
 from app.models.ia_audit_category import AuditCategory
 from app.models.ia_compliance_status import ComplianceStatus
 from app.models.ia_risk_level import RiskLevel
-from app.services.ia_circuit_state import llm_circuit_breaker
+from app.services.circuit_state import llm_circuit_breaker
 from app.utils.retry_expo_backoff import MAX_RETRIES, retry_with_backoff
 
 logger = structlog.get_logger()

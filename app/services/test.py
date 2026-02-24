@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field, validator
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.exc import SQLAlchemyError
 
-from app.services.retail import DB_SCHEMA_PROMPT
+from app.services.retail_v1 import DB_SCHEMA_PROMPT
 
 # logger = structlog.get_logger()
 logger = logging.getLogger()

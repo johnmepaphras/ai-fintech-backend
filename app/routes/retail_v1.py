@@ -1,14 +1,14 @@
 
 import uuid
+from typing import Any, AsyncGenerator, Dict, List, Optional
+
 import structlog
+from fastapi import APIRouter, FastAPI, HTTPException, Request, status
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
-from fastapi import FastAPI, HTTPException, Request, status
 from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
 from slowapi.errors import RateLimitExceeded
-from fastapi import APIRouter, Request
-from fastapi.responses import StreamingResponse, JSONResponse
-from typing import Dict, Any, List, Optional, AsyncGenerator
+from slowapi.util import get_remote_address
 
 from app.services.retail import RetailStreamingWorkflow
 
@@ -22,7 +22,7 @@ class RetailRequest(BaseModel):
     query: str = Field(..., min_length=5, max_length=1000)
 
 
-@router.post("/analyze-retail")
+# @router.post("/analyze-retail")
 @limiter.limit("10/minute")
 async def analyze_stream(
     request: Request,

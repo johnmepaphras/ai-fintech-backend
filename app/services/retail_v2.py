@@ -157,7 +157,7 @@ async def validate_sql(state: AgentState):
         return {"error": data["error_message"]}
     return {"error": None}
 
-def execute_sql(state: AgentState):
+async def execute_sql(state: AgentState):
     """
     Executes raw SQL against any dialect/driver supported by the provided engine.
     
@@ -177,20 +177,20 @@ def execute_sql(state: AgentState):
         with engine.connect() as connection:
             # 1. 'text()' makes the string executable across all dialects
             # 2. 'params' prevents SQL injection for any driver
-            result = connection.execute(text(query_str), params)
+            # result = connection.execute(text(query_str), params)
 
-            if not result.returns_rows:
-                return {"sql_result": f"Success: {result.rowcount} rows affected."}
+            # if not result.returns_rows:
+            #     return {"sql_result": f"Success: {result.rowcount} rows affected."}
 
-            MAX_ROWS = 50
-            rows = result.fetchmany(MAX_ROWS + 1)
+            # MAX_ROWS = 50
+            # rows = result.fetchmany(MAX_ROWS + 1)
 
-            if not rows:
-                return {"sql_result": "No data found."}
+            # if not rows:
+            #     return {"sql_result": "No data found."}
 
-            df = pd.DataFrame(rows, columns=result.keys())
-            markdown_table = df.to_markdown(index=False)
-            print(markdown_table)
+            # df = pd.DataFrame(rows, columns=result.keys())
+            # markdown_table = df.to_markdown(index=False)
+            # print(markdown_table)
 
             markdown_table_dev = """
 | STORE_CODE   |   Baseline_Profit |   Current_Profit |      Profit_Drop |   Total_Sales |   Txn_Count |   Margin_Pct |
@@ -201,7 +201,7 @@ def execute_sql(state: AgentState):
             """
 
             return {
-                "sql_result": markdown_table,
+                "sql_result": markdown_table_dev,
             }
     except SQLAlchemyError as e:
         # Log the full error for internal tracking
@@ -218,7 +218,7 @@ class Observation(BaseModel):
     actions: str = Field(..., description="Detailed step-by-step action plan for the stores from a business perspective")
 
 
-def interpret_recommend(state: AgentState):
+async def interpret_recommend(state: AgentState):
     user_query = state.get('user_query', '')
     sql_data = state.get('sql_result', 'No data found.')
 
@@ -246,7 +246,7 @@ def interpret_recommend(state: AgentState):
 
     tool_args = response.tool_calls[0]['args']
     print('tool_args =', tool_args)
-    print('Out recommendations')
+    print('Completd recommendations')
 
     return {"summary": tool_args.get('summary'), "actions": tool_args.get('actions')}
 
@@ -299,10 +299,4 @@ def create_graph():
 
     memory = InMemorySaver()
     graph = workflow.compile(checkpointer=memory) #, interrupt_before=["generate_sql"])
-
-    # draw graph
-    # data = graph.get_graph().draw_mermaid_png()
-    # with open("test_3.png", "wb") as binary_file:
-    #     binary_file.write(data)
-
     return graph

@@ -10,7 +10,7 @@ from slowapi import Limiter, _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
-from app.services.retail import RetailStreamingWorkflow
+from app.services.retail_v1 import RetailStreamingWorkflow
 from app.services.test import build_graph
 
 # from app.services.test_2 import build_graph_complete_analysis
@@ -27,7 +27,7 @@ class RetailRequest(BaseModel):
 
 
 
-@router.post("/analyze-test")
+# @router.post("/analyze-test")
 @limiter.limit("10/minute")
 async def analyze_stream(
     request: Request,

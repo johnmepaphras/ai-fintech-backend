@@ -1,14 +1,13 @@
 
 import uuid
-import structlog
-from fastapi import FastAPI, HTTPException, Request, status
-from slowapi import Limiter, _rate_limit_exceeded_handler
-from slowapi.util import get_remote_address
-from slowapi.errors import RateLimitExceeded
-from fastapi import APIRouter, Request
-from fastapi.responses import StreamingResponse, JSONResponse
+from typing import Any, AsyncGenerator, Dict, List, Optional
 
-from typing import Dict, Any, List, Optional, AsyncGenerator
+import structlog
+from fastapi import APIRouter, FastAPI, HTTPException, Request, status
+from fastapi.responses import JSONResponse, StreamingResponse
+from slowapi import Limiter, _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
+from slowapi.util import get_remote_address
 
 from app.models.ia_analysis_req import AnalysisRequest
 from app.services.internal_audit import EnterpriseStreamingWorkflow
@@ -93,7 +92,7 @@ async def analyze_stream(
     )
 
 
-@router.post("/analyze-batch")
+# @router.post("/analyze-batch")
 @limiter.limit("5/minute")
 async def analyze_batch(
     request: Request,
