@@ -32,8 +32,10 @@ try:
     model = Gemini(
         id="gemini-3-flash-preview",
         api_key=settings.gemini.api_key,
-        # temperature=0,
+        temperature=0,
         response_modalities=["Text"],
+        # reasoning=False,
+        # max_output_tokens=5000
     )
     # model = OpenAIChat(
     #     id=settings.openrouter.model,
@@ -158,6 +160,7 @@ class AnalysisInsight(BaseModel):
     )
     
     # Visualization fields
+    """
     metric_value: Optional[str] = Field(
         None,
         description="Key metric for dashboard display"
@@ -170,6 +173,7 @@ class AnalysisInsight(BaseModel):
         None,
         description="Data for Recharts visualization"
     )
+    """
     
     # Metadata
     confidence: float = Field(
@@ -187,9 +191,10 @@ class AnalysisInsight(BaseModel):
         description="Custom tags for categorization"
     )
     
+    """
     @validator('chart_type')
     def validate_chart_type(cls, v):
-        """Ensure chart type is valid if provided"""
+        "Ensure chart type is valid if provided"
         if v is not None:
             valid_types = ['bar', 'line', 'pie', 'scatter', 'area']
             if v.lower() not in valid_types:
@@ -199,7 +204,7 @@ class AnalysisInsight(BaseModel):
     
     @validator('chart_data')
     def validate_chart_data(cls, v, values):
-        """Validate chart data structure and size"""
+        "Validate chart data structure and size"
         if v is not None:
             # Check if chart_type is specified
             if 'chart_type' not in values or values['chart_type'] is None:
@@ -237,6 +242,7 @@ class AnalysisInsight(BaseModel):
                 logger.warning("chart_data_missing_category_key", keys=list(first_item.keys()))
         
         return v
+        """
     
     @validator('remediation_priority')
     def validate_priority_based_on_risk(cls, v, values):
@@ -449,11 +455,11 @@ class EnterpriseStreamingWorkflow(Workflow):
                     "Report error_rate for exceptions found (e.g., '8.5%' or '12 of 140 records').",
                     "Reference audit_standard if applicable (SOX, COSO, ISO 27001, GDPR, etc.).",
                     
-                    # Visualization
-                    "Include chart_type and chart_data when visualization strengthens the finding.",
-                    "Common charts: bar (comparisons), line (trends), pie (distributions), scatter (correlations).",
-                    "Ensure chart_data is compatible with Recharts: [{name: 'Category', value: 123}, ...]",
-                    "For non-visual findings, omit chart_type and chart_data.",
+                    # # Visualization
+                    # "Include chart_type and chart_data when visualization strengthens the finding.",
+                    # "Common charts: bar (comparisons), line (trends), pie (distributions), scatter (correlations).",
+                    # "Ensure chart_data is compatible with Recharts: [{name: 'Category', value: 123}, ...]",
+                    # "For non-visual findings, omit chart_type and chart_data.",
                     
                     # Metadata
                     "Set confidence between 0.7-1.0 based on evidence strength and sample size.",
@@ -521,10 +527,11 @@ class EnterpriseStreamingWorkflow(Workflow):
             dtypes = {col: str(dtype) for col, dtype in df.dtypes.items()}
             context += f"  - Types: {dtypes}\n"
             
-            # Sample data (sanitized for JSON)
-            sample = df.head(2).to_dict(orient='records')
-            sample = self.validator.sanitize_data_for_json(sample)
-            context += f"  - Sample: {json.dumps(sample, indent=2)}\n"
+            # Sample data (sanitized for JSON) -> this fails on datetime objects
+            # sample = df.head(2).to_dict(orient='records')
+            # sample = self.validator.sanitize_data_for_json(sample)
+            sample = df.head(2).to_json(orient='records', date_format='iso')
+            context += f"  - Sample: {json.dumps(sample, indent=2, default=str)}\n"
             
             # Null count
             null_counts = df.isnull().sum()
@@ -579,6 +586,7 @@ class EnterpriseStreamingWorkflow(Workflow):
         Returns:
             Boolean indicating if visualization should be created
         """
+        return False # making it false
         # Check data type
         if isinstance(data, pd.DataFrame):
             # Need numeric columns and reasonable row count
@@ -1184,6 +1192,7 @@ class EnterpriseStreamingWorkflow(Workflow):
                         primary_insight.chart_data = auto_chart_data
                 
                 # Validate insight
+                """
                 if primary_insight.chart_data:
                     is_valid, error_msg = self.validator.validate_chart_data(
                         primary_insight.chart_data,
@@ -1198,14 +1207,14 @@ class EnterpriseStreamingWorkflow(Workflow):
                         )
                         primary_insight.chart_data = None
                         primary_insight.chart_type = None
-                
+                """
                 logger.info(
                     "insight_generated",
                     correlation_id=self.correlation_id,
                     insight_type="primary",
-                    has_chart=primary_insight.chart_type is not None,
-                    chart_type=primary_insight.chart_type,
-                    chart_points=len(primary_insight.chart_data) if primary_insight.chart_data else 0
+                    # has_chart=primary_insight.chart_type is not None,
+                    # chart_type=primary_insight.chart_type,
+                    # chart_points=len(primary_insight.chart_data) if primary_insight.chart_data else 0
                 )
                 
                 # Sanitize for JSON
@@ -1225,9 +1234,9 @@ class EnterpriseStreamingWorkflow(Workflow):
                     "sample_size": primary_insight.sample_size,
                     "error_rate": primary_insight.error_rate,
                     "audit_standard": primary_insight.audit_standard,
-                    "metric_value": primary_insight.metric_value,
-                    "chart_type": primary_insight.chart_type,
-                    "chart_data": self.validator.sanitize_data_for_json(primary_insight.chart_data),
+                    # "metric_value": primary_insight.metric_value,
+                    # "chart_type": primary_insight.chart_type,
+                    # "chart_data": self.validator.sanitize_data_for_json(primary_insight.chart_data),
                     "confidence": primary_insight.confidence,
                     "finding_date": primary_insight.finding_date,
                     "tags": primary_insight.tags
