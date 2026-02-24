@@ -1004,7 +1004,7 @@ class EnterpriseStreamingWorkflow(Workflow):
                         "code_execution_success",
                         correlation_id=self.correlation_id,
                         output_type=type(raw_data).__name__,
-                        has_chart_data=chart_data is not None
+                        has_chart_data=None #chart_data is not None
                     )
                     
                     execution_successful = True
@@ -1324,14 +1324,14 @@ class EnterpriseStreamingWorkflow(Workflow):
                             secondary_insight.chart_data = auto_chart_data_2
                     
                     # Validate chart data if present
-                    if secondary_insight.chart_data:
-                        is_valid, _ = self.validator.validate_chart_data(
-                            secondary_insight.chart_data,
-                            secondary_insight.chart_type or 'bar'
-                        )
-                        if not is_valid:
-                            secondary_insight.chart_data = None
-                            secondary_insight.chart_type = None
+                    # if secondary_insight.chart_data:
+                    #     is_valid, _ = self.validator.validate_chart_data(
+                    #         secondary_insight.chart_data,
+                    #         secondary_insight.chart_type or 'bar'
+                    #     )
+                    #     if not is_valid:
+                    #         secondary_insight.chart_data = None
+                    #         secondary_insight.chart_type = None
                     
                     insight_dict = {
                         "title": secondary_insight.title,
@@ -1349,9 +1349,9 @@ class EnterpriseStreamingWorkflow(Workflow):
                         "sample_size": secondary_insight.sample_size,
                         "error_rate": secondary_insight.error_rate,
                         "audit_standard": secondary_insight.audit_standard,
-                        "metric_value": secondary_insight.metric_value,
-                        "chart_type": secondary_insight.chart_type,
-                        "chart_data": self.validator.sanitize_data_for_json(secondary_insight.chart_data),
+                        # "metric_value": secondary_insight.metric_value,
+                        # "chart_type": secondary_insight.chart_type,
+                        # "chart_data": self.validator.sanitize_data_for_json(secondary_insight.chart_data),
                         "confidence": secondary_insight.confidence,
                         "finding_date": secondary_insight.finding_date,
                         "tags": secondary_insight.tags
@@ -1363,9 +1363,9 @@ class EnterpriseStreamingWorkflow(Workflow):
                         "insight_generated",
                         correlation_id=self.correlation_id,
                         insight_type="secondary",
-                        has_chart=secondary_insight.chart_type is not None,
-                        chart_type=secondary_insight.chart_type,
-                        chart_points=len(secondary_insight.chart_data) if secondary_insight.chart_data else 0
+                        # has_chart=secondary_insight.chart_type is not None,
+                        # chart_type=secondary_insight.chart_type,
+                        # chart_points=len(secondary_insight.chart_data) if secondary_insight.chart_data else 0
                     )
             
             except Exception as e:
