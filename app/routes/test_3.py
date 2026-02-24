@@ -42,7 +42,8 @@ async def chat_endpoint(request: QueryRequest):
             "status": "waiting_for_confirmation",
             "scenario": current_state.values.get("scenario"),
             "plan": current_state.values.get("plan"),
-            "interpretation": current_state.values.get("interpretation"),
+            "summary": current_state.values.get("summary"),
+            "actions": current_state.values.get("actions"),
             "thread_id": request.thread_id
         }
     except Exception as e:

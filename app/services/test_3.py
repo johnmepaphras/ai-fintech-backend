@@ -17,6 +17,7 @@ from typing import (
     Union,
 )
 
+import pandas as pd
 from fastapi import FastAPI, HTTPException
 from fastapi.responses import StreamingResponse
 from langchain_core.messages import HumanMessage, SystemMessage
@@ -33,14 +34,33 @@ from app.services.test_2 import SQL_SYSTEM_PROMPT
 logger = logging.getLogger()
 
 mysql_db_url = "mysql+mysqldb://root:ird43DsT0GKBqCXWroaODHzVUx5ACcc3AP4S3ZkrlKb6S5gEcBr7JiDuJV15v7BT@4.213.225.179:3306/default"
-engine = create_engine(mysql_db_url, pool_pre_ping=True)
+engine = create_engine(
+    mysql_db_url,
+    pool_size=10,          # Keeps 10 connections always ready
+    max_overflow=20,       # Can spike to 30 if needed
+    pool_recycle=3600,     # Refresh connections every hour (prevents stale timeouts)
+    pool_pre_ping=True
+)
 
 model = AzureChatOpenAI(
     azure_deployment=os.getenv('AZURE_DEPLOYMENT'),
     api_version="2024-06-01",  # anything for now
     temperature=1,
-    max_tokens=None,
-    timeout=None,
+    max_tokens=3000,
+    timeout=30,
+    max_retries=2,
+
+)
+
+
+model_fast = AzureChatOpenAI(
+    azure_deployment='slikk-gpt4omini',
+    api_version="2024-06-01",  # anything for now
+    api_key='9489488c4bbd4e62b92e178a30b58abc',
+    azure_endpoint='https://slikk-textgen.openai.azure.com/',
+    temperature=1,
+    max_tokens=3000,
+    timeout=30,
     max_retries=2,
 )
 
@@ -50,7 +70,8 @@ class AgentState(TypedDict):
     plan: str
     sql_query: str
     sql_result: List[Dict[str, Any]]
-    interpretation: str
+    summary: str
+    actions: str
     error: str
     iterations: int
     is_confirmed: bool
@@ -158,24 +179,29 @@ def execute_sql(state: AgentState):
             # 2. 'params' prevents SQL injection for any driver
             result = connection.execute(text(query_str), params)
 
-            print('result = ', result)
-            print('result = ', result.cursor)
+            if not result.returns_rows:
+                return {"sql_result": f"Success: {result.rowcount} rows affected."}
 
-            data_json = serialize_sqlalchemy_result(result)
-            pprint(data_json)
+            MAX_ROWS = 50
+            rows = result.fetchmany(MAX_ROWS + 1)
 
-            # # 3. Handle SELECT queries (returns rows)  # ✅ fixed comment
-            # if result.returns_rows:
-            #     # .mappings() returns RowMapping objects that behave like dicts
-            #     # This is the most compatible way across all SQL dialects
-            #     data = [dict(row) for row in result.mappings()]
-            # else:
-            #     # Handle non-SELECT queries (INSERT/UPDATE/DELETE)  # ✅ moved here
-            #     data = {"row_count": result.rowcount, "message": "Command executed successfully"}
+            if not rows:
+                return {"sql_result": "No data found."}
 
-            print('data= ', data_json)
+            df = pd.DataFrame(rows, columns=result.keys())
+            markdown_table = df.to_markdown(index=False)
+            print(markdown_table)
+
+            markdown_table_dev = """
+| STORE_CODE   |   Baseline_Profit |   Current_Profit |      Profit_Drop |   Total_Sales |   Txn_Count |   Margin_Pct |
+|:-------------|------------------:|-----------------:|-----------------:|--------------:|------------:|-------------:|
+| STORE28      |       9.423e+06   |      7.45399e+06 |      1.96901e+06 |   3.11225e+08 |       29919 |     0.030277 |
+| STORE25      |       7.23521e+06 |      5.82088e+06 |      1.41432e+06 |   1.9153e+08  |       22957 |     0.037776 |
+| STORE20      |       4.3676e+06  |      3.47727e+06 | 890327           |   1.66658e+08 |       17898 |     0.026207 |
+            """
+
             return {
-                "sql_result": data_json,
+                "sql_result": markdown_table,
             }
     except SQLAlchemyError as e:
         # Log the full error for internal tracking
@@ -186,18 +212,65 @@ def execute_sql(state: AgentState):
             "sql_result": None,
         }
 
+class Observation(BaseModel):
+    """Summary based on the data, and the actions for the store owners"""
+    summary: str = Field(..., description="The execute summary of the data")
+    actions: str = Field(..., description="Detailed step-by-step action plan for the stores from a business perspective")
 
-async def interpret_recommend(state: AgentState):
+
+def interpret_recommend(state: AgentState):
+    user_query = state.get('user_query', '')
+    sql_data = state.get('sql_result', 'No data found.')
+
+    print('user_query= ',user_query)
+    
     system_prompt = f"""
-    You are a Store Operations Consultant. 
-    Interpret these SQL results: {json.dumps(state['sql_result'])}
-    Context: {state['scenario']} - {state['plan']}
-    Provide a professional recommendation for the store owner.
+        You are a Store Operations Consultant.
+        User Query: {user_query}
+        Data for Analysis: {sql_data}
     """
-    response = model.invoke(system_prompt)
-    interpretation = response.content
-    print(interpretation)
-    return {"interpretation": interpretation}
+
+    print('In recommendations')
+    print(system_prompt)
+
+    model_with_tools = model.bind_tools([Observation])
+    messages = [
+        SystemMessage(content=system_prompt),
+        HumanMessage(content="Analyze the data and provide the summary/actions via the Observation tool."),
+    ]
+    response = model_with_tools.invoke(messages, tool_choice='required')
+    print(response)
+
+    if not response.tool_calls:
+        return {"summary": "Error: Could not generate summary.", "actions": []}
+
+    tool_args = response.tool_calls[0]['args']
+    print('tool_args =', tool_args)
+    print('Out recommendations')
+
+    return {"summary": tool_args.get('summary'), "actions": tool_args.get('actions')}
+
+
+MAX_RETRIES = 3
+def _router_logic(state: AgentState) -> Literal["generate_sql", "execute_sql", "interpret_recommend", END]:
+    """
+    Routes after validate_sql:
+      - On error with retries remaining → regenerate SQL
+      - On error with no retries left   → interpret_recommend (with error flag)
+      - On success                      → execute_sql
+    """
+    error = state.get("error")
+    iterations = state.get("iterations", 0)
+
+    if error:
+        if iterations < MAX_RETRIES:
+            logger.warning("SQL validation failed (attempt %d/%d). Retrying. Error: %s", iterations, MAX_RETRIES, error,)
+            return "generate_sql"
+        else:
+            logger.error("SQL validation failed after %d attempts. Returning user-friendly error. Error: %s", MAX_RETRIES, error,)
+            return END
+
+    return "execute_sql"
 
 def create_graph():
     workflow = StateGraph(AgentState)
@@ -220,9 +293,16 @@ def create_graph():
             return END
         return "execute_sql"
 
-    workflow.add_conditional_edges("validate_sql", router_logic)
+    workflow.add_conditional_edges("validate_sql", _router_logic)
     workflow.add_edge("execute_sql", "interpret_recommend")
     workflow.add_edge("interpret_recommend", END)
 
     memory = InMemorySaver()
-    return workflow.compile(checkpointer=memory) #, interrupt_before=["generate_sql"])
+    graph = workflow.compile(checkpointer=memory) #, interrupt_before=["generate_sql"])
+
+    # draw graph
+    # data = graph.get_graph().draw_mermaid_png()
+    # with open("test_3.png", "wb") as binary_file:
+    #     binary_file.write(data)
+
+    return graph
