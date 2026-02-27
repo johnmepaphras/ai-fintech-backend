@@ -175,15 +175,20 @@ async def execute_sql(state: AgentState):
         # Async connection using AsyncEngine
         async with engine.connect() as connection:
             # Using real execution logic but commented out as requested by code pattern
-            # result = await connection.execute(text(query_str), params)
+            result = await connection.execute(text(query_str), params)
             
-            # if not result.returns_rows:
-            #     return {"sql_result": f"Success: {result.rowcount} rows affected."}
+            if not result.returns_rows:
+                return {"sql_result": f"Success: {result.rowcount} rows affected."}
+
+            MAX_ROWS = 50
+            rows = (await result.fetchmany(51))
+            if not rows:
+                return {"sql_result": "No data found."}
             
-            # rows = (await result.fetchmany(51))
-            # if not rows:
-            #     return {"sql_result": "No data found."}
-            
+            df = pd.DataFrame(rows, columns=result.keys())
+            markdown_table = df.to_markdown(index=False)
+            print(markdown_table)
+
             # For now keeping the dev markdown but ensuring the surrounding context is async
             markdown_table_dev = """
 | STORE_CODE   |   Baseline_Profit |   Current_Profit |      Profit_Drop |   Total_Sales |   Txn_Count |   Margin_Pct |
@@ -194,7 +199,7 @@ async def execute_sql(state: AgentState):
             """
 
             return {
-                "sql_result": markdown_table_dev,
+                "sql_result": markdown_table,
             }
     except SQLAlchemyError as e:
         # Log the full error for internal tracking
