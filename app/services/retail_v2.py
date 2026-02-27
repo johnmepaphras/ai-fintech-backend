@@ -181,7 +181,7 @@ async def execute_sql(state: AgentState):
                 return {"sql_result": f"Success: {result.rowcount} rows affected."}
 
             MAX_ROWS = 50
-            rows = (await result.fetchmany(51))
+            rows = result.fetchmany(MAX_ROWS + 1)
             if not rows:
                 return {"sql_result": "No data found."}
             
